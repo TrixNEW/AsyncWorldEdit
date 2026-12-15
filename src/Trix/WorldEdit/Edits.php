@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Trix\WorldEdit;
 
 use Trix\WorldEdit\clipboard\Clipboard;
+use Trix\WorldEdit\engine\ChunkPlan;
 use Trix\WorldEdit\engine\ClipboardOperations;
 use Trix\WorldEdit\engine\Editor;
 use Trix\WorldEdit\engine\Job;
@@ -117,7 +118,7 @@ final class Edits{
 	public function count(Player $player, ?Mask $mask, bool $distribution) : void{
 		$region = $this->selection($player);
 		$world = $this->world($player);
-		$this->submit($player, $world, Operations::distribution($world, $region, $mask), $region->volume(), null, then:function(Job $job) use ($player, $distribution) : void{
+		$this->submit($player, $world, Operations::distribution($world, $region, $mask), $region->volume(), null, chunks: $this->readPlan($region), then:function(Job $job) use ($player, $distribution) : void{
 			if($job->status !== JobStatus::Completed || !is_array($job->result) || !$player->isConnected()){
 				return;
 			}
@@ -136,7 +137,7 @@ final class Edits{
 		$session = $this->sessions->get($player);
 		$world = $this->world($player);
 		$steps = ClipboardOperations::capture($world, $region, self::point($player->getPosition()), $this->snapshotLimit($region), $cut, $this->states->air(), $session->mask, fn(Clipboard $clipboard) => $this->sessions->hold($session, $clipboard));
-		$this->submit($player, $world, $steps, $region->volume() * ($cut ? 2 : 1), $region, then: function(Job $job) use ($session) : void{
+		$this->submit($player, $world, $steps, $region->volume() * ($cut ? 2 : 1), $region, chunks: $this->readPlan($region), then: function(Job $job) use ($session) : void{
 			try{
 				// The clipboard is held before a cut removes anything, so keep it whenever blocks were removed.
 				$clipboard = $job->result instanceof Clipboard ? $job->result : $session->pending;
@@ -242,8 +243,9 @@ final class Edits{
 	/**
 	 * @param Steps $steps
 	 * @param (\Closure(Job) : void)|null $then runs before the player is told the result; a throw fails the job
+	 * @param ChunkPlan|null $chunks the chunks to prepare; defaults to those under $bounds, generating what is missing
 	 */
-	public function submit(Player $player, WorldAccess $world, \Generator $steps, int $limit, ?Region $bounds, ?Mask $mask = null, ?\Closure $then = null) : Job{
+	public function submit(Player $player, WorldAccess $world, \Generator $steps, int $limit, ?Region $bounds, ?Mask $mask = null, ?\Closure $then = null, ?ChunkPlan $chunks = null) : Job{
 		$report = self::report($player);
 		$job = $this->editor->submit(Sessions::owner($player), $world, $steps, $limit, $bounds, $mask, static function(Job $job) use ($then, $report) : void{
 			if($then !== null){
@@ -254,9 +256,31 @@ final class Edits{
 				}
 			}
 			$report($job);
+		}, chunks: $chunks, onProgress: static function(Job $job) use ($player) : void{
+			if($player->isConnected()){
+				$player->sendMessage(self::progress($job));
+			}
 		});
 		$player->sendMessage("Queued job {$job->id}. Use //we status or //we cancel.");
 		return $job;
+	}
+
+	/** One line describing what a running job is doing. */
+	public static function progress(Job $job) : string{
+		if(!$job->prepared){
+			$pending = $job->pendingChunks();
+			return "Job {$job->id}: preparing chunks, {$job->chunksReady}/{$job->chunksTotal()} ready" . ($pending > 0 ? ", $pending generating" : '') . '.';
+		}
+		if($job->visited === 0 && $job->waited){
+			return "Job {$job->id}: all {$job->chunksTotal()} chunks are ready, editing.";
+		}
+		$percent = min(100, intdiv($job->visited * 100, max(1, $job->limit)));
+		return "Job {$job->id}: $percent% ({$job->visited}/{$job->limit} work units), {$job->changed} changes.";
+	}
+
+	/** Reads never generate terrain: a missing chunk fails the job before it starts. */
+	private function readPlan(Region $region) : ChunkPlan{
+		return ChunkPlan::region($region, false, $this->editor->settings->maxChunks);
 	}
 
 	/** @return \Closure(Job) : void */

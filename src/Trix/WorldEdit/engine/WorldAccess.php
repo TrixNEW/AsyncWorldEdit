@@ -13,6 +13,20 @@ interface WorldAccess{
 
 	public function maxY() : int;
 
+	/** Whether the chunk is loaded and populated, answered without any I/O. */
+	public function isReady(int $chunkX, int $chunkZ) : bool;
+
+	/**
+	 * Retains the chunk until releaseChunks() and works towards making it editable: loads it when $load is set and
+	 * generates or populates it when $generate is set. Returns true once it is loaded and populated, false while
+	 * generation is still running; call again to poll. Throws when it can never become ready.
+	 * A call on an unloaded chunk may read the disk, so callers budget those.
+	 */
+	public function prepare(int $chunkX, int $chunkZ, bool $load, bool $generate) : bool;
+
+	/** Releases every chunk prepare() retained and abandons generation that has not started. */
+	public function releaseChunks() : void;
+
 	/** Pins one chunk for reads and writes until release() or another acquire(). */
 	public function acquire(int $chunkX, int $chunkZ) : void;
 

@@ -19,11 +19,12 @@ final class SettingsTest extends TestCase{
 		foreach(explode("\n", $toml) as $line){
 			if(preg_match('/^\[([a-z-]+)\]$/', $line, $match) === 1){
 				$section = $match[1];
-			}elseif(preg_match('/^([a-z-]+) = (-?\d+)$/', $line, $match) === 1){
+			}elseif(preg_match('/^([a-z-]+) = (-?\d+|true|false)$/', $line, $match) === 1){
+				$value = match($match[2]){'true' => true, 'false' => false, default => (int) $match[2]};
 				if($section === null){
-					$values[$match[1]] = (int) $match[2];
+					$values[$match[1]] = $value;
 				}else{
-					$values[$section][$match[1]] = (int) $match[2];
+					$values[$section][$match[1]] = $value;
 				}
 			}
 		}
@@ -49,6 +50,13 @@ final class SettingsTest extends TestCase{
 		self::assertNull(Settings::migrate(self::parse($migrated), self::template()));
 	}
 
+	public function testChunkSettingsCanBeTurnedOff() : void{
+		$settings = Settings::fromConfig(['chunks' => ['load' => false, 'generate' => false, 'max-chunks' => 8]]);
+		self::assertFalse($settings->loadChunks);
+		self::assertFalse($settings->generateChunks);
+		self::assertSame(8, $settings->maxChunks);
+	}
+
 	public function testPartialLegacyConfigKeepsOtherDefaults() : void{
 		$migrated = Settings::migrate(['budgetMicros' => 5000], self::template());
 		self::assertSame(5000, Settings::fromConfig(self::parse((string) $migrated))->budgetMicros);
@@ -62,6 +70,10 @@ final class SettingsTest extends TestCase{
 			['editing' => ['budgetmicros' => 2000]],
 			['history' => ['memory' => '64MiB']],
 			['editing' => ['max-blocks' => 2000000], 'clipboard' => ['max-blocks' => 3000000]],
+			['chunks' => ['generate' => true, 'load' => false]],
+			['chunks' => ['load' => 1]],
+			['chunks' => ['max-chunks' => 0]],
+			['chunks' => ['timeout-seconds' => 0]],
 		] as $config){
 			try{
 				Settings::migrate($config, self::template()) ?? Settings::fromConfig($config);

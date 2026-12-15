@@ -7,6 +7,7 @@ namespace aweintegration;
 use Trix\WorldEdit\Main;
 use Trix\WorldEdit\clipboard\Clipboard;
 use Trix\WorldEdit\engine\BlockValue;
+use Trix\WorldEdit\engine\ChunkPlan;
 use Trix\WorldEdit\engine\ClipboardOperations;
 use Trix\WorldEdit\engine\Editor;
 use Trix\WorldEdit\engine\Job;
@@ -47,7 +48,7 @@ final class Integration extends PluginBase{
 	private array $loaderCounts = [];
 	/** @var array<string, bool> */
 	private array $checks = [];
-	/** @var list<array<string, int|float>> */
+	/** @var list<array<string, int|float|string>> */
 	private array $benchmarks = [];
 	/** @var list<int> */
 	private array $tickSamples = [];
@@ -233,6 +234,7 @@ final class Integration extends PluginBase{
 
 		yield from $this->tilesAndFluids();
 		yield from $this->schematicRoundTrip();
+		yield from $this->chunkPreparation();
 		$light = $this->fill(new Region(5, 150, 5, 5, 150, 5), "glowstone");
 		yield $this->await($light);
 		$settle = $this->getServer()->getTick() + 10;
@@ -327,6 +329,131 @@ final class Integration extends PluginBase{
 		}
 		$this->editor->shutdown();
 		$this->check($shutdown->isFinished() && $shutdown->status === JobStatus::Cancelled && $this->editor->active("shutdown") === null, "Shutdown cancels active work and settles ownership");
+	}
+
+	/** A schematic-sized paste over chunks nobody has loaded or generated, then undo and redo over unloaded chunks. */
+	private function chunkPreparation() : \Generator{
+		$states = $this->target->edits()->states;
+		$stone = $states->resolve("stone");
+		$air = $states->air();
+		$clipboard = new Clipboard(64, 4, 64, str_repeat(pack("V", $stone), 64 * 4 * 64), [], [0, 0, 0], [0, 0, 0], 500000);
+		$pivot = [3008, 100, 3008];
+		$bounds = $clipboard->bounds($pivot);
+		$plan = ChunkPlan::region($bounds, true, 1024);
+		$this->check($plan->count() === 16, "Far paste covers sixteen chunks");
+		$loaded = 0;
+		foreach($plan->keys as $key){ $loaded += $this->world->isChunkLoaded(ChunkPlan::x($key), ChunkPlan::z($key)) ? 1 : 0; }
+		$this->check($loaded === 0, "Far chunks start unloaded");
+		$world = new QuarkWorld($this->world);
+		$job = $this->editor->submit("prepare", $world, ClipboardOperations::paste($world, $clipboard, $pivot, false, $air), $clipboard->volume(), $bounds);
+		$preparing = false;
+		$retained = 0;
+		yield function() use ($job, $plan, &$preparing, &$retained) : bool{
+			if($job->status === JobStatus::Preparing){
+				$preparing = true;
+				$retained = max($retained, $this->retainedChunks($plan));
+			}
+			if(!$job->isFinished()){ return false; }
+			if($job->status !== JobStatus::Completed){ throw new \RuntimeException("Job {$job->id}: {$job->status->value}: {$job->error}"); }
+			return true;
+		};
+		$this->check($preparing && $job->waited, "Paste into ungenerated chunks prepares them before writing");
+		$this->check($job->changed === $clipboard->volume(), "Paste into ungenerated chunks writes every block");
+		$this->check($this->retainedChunks($plan) === 0, "Chunk retention is released after the paste");
+		$populated = true;
+		foreach($plan->keys as $key){ $populated = $populated && $this->world->getChunk(ChunkPlan::x($key), ChunkPlan::z($key))?->isPopulated() === true; }
+		$this->check($populated, "Generated chunks are populated");
+		$this->check($this->world->getBlockAt(3008, 100, 3008)->getStateId() === $stone && $this->world->getBlockAt(3071, 103, 3071)->getStateId() === $stone, "Pasted blocks exist at both corners");
+
+		$undo = $this->editor->restore("prepare", new QuarkWorld($this->world));
+		yield $this->await($undo);
+		$this->check($this->world->getBlockAt(3020, 102, 3020)->getStateId() === $air, "Undo clears the paste");
+		$this->world->save(true);
+		$unloaded = true;
+		foreach($plan->keys as $key){ $unloaded = $this->world->unloadChunk(ChunkPlan::x($key), ChunkPlan::z($key), false) && $unloaded; }
+		$this->check($unloaded && !$this->world->isChunkLoaded(188, 188), "Saved paste chunks unload");
+		$redo = $this->editor->restore("prepare", new QuarkWorld($this->world), true);
+		yield $this->await($redo);
+		$this->check($redo->waited && $redo->changed === $clipboard->volume(), "Redo loads unloaded chunks and replays every block");
+		$this->check($this->retainedChunks($plan) === 0, "Chunk retention is released after redo");
+		$this->editor->forget("prepare");
+
+		$far = [5008, 100, 5008];
+		$farBounds = $clipboard->bounds($far);
+		$farPlan = ChunkPlan::region($farBounds, true, 1024);
+		$world = new QuarkWorld($this->world);
+		$job = $this->editor->submit("cancel-prepare", $world, ClipboardOperations::paste($world, $clipboard, $far, false, $air), $clipboard->volume(), $farBounds);
+		yield static fn() : bool => $job->status === JobStatus::Preparing || $job->isFinished();
+		$job->cancel();
+		yield static fn() : bool => $job->isFinished();
+		$this->check($job->status === JobStatus::Cancelled && $job->changed === 0, "Cancelling while chunks generate writes nothing");
+		$this->check($this->retainedChunks($farPlan) === 0, "Cancelling releases every retained chunk");
+		$this->editor->forget("cancel-prepare");
+
+		if(getenv("AWE_FUNCTIONAL_ONLY") !== "1"){
+			$this->stepTimeout = 300;
+			$this->phase = "Chunk preparation benchmark";
+			// The same 64 x 4 x 64 fill over loaded, unloaded and never generated chunks.
+			foreach(["loaded" => [-32, 200, -32], "unloaded" => [9008, 100, 9008], "ungenerated" => [7008, 100, 7008]] as $scenario => [$x, $y, $z]){
+				$box = new Region($x, $y, $z, $x + 63, $y + 3, $z + 63);
+				// Lighting left by the far chunks generated above would otherwise land inside the timed edit.
+				$settle = $this->getServer()->getTick() + 200;
+				yield fn() : bool => $this->getServer()->getTick() >= $settle;
+				$pattern = Pattern::parse("dirt", $states->resolve(...));
+				// Replacing stone with dirt keeps Quark from relighting the area, as in the benchmarks above; turning air
+				// into stone in lit chunks costs far more time inside setBlockAt than any chunk preparation does.
+				if($scenario !== "ungenerated"){
+					$warm = new QuarkWorld($this->world);
+					$job = $this->editor->submit("chunk-benchmark", $warm, Operations::fill($warm, $box, Pattern::parse("stone", $states->resolve(...))), $box->volume(), $box);
+					yield $this->await($job);
+					$this->editor->forget("chunk-benchmark");
+					$settle = $this->getServer()->getTick() + 200;
+					yield fn() : bool => $this->getServer()->getTick() >= $settle;
+					if($scenario === "unloaded"){
+						$this->world->save(true);
+						$all = ChunkPlan::region($box, true, 1024);
+						$gone = true;
+						foreach($all->keys as $key){ $gone = $this->world->unloadChunk(ChunkPlan::x($key), ChunkPlan::z($key), false) && $gone; }
+						$this->check($gone, "Chunk benchmark warm-up chunks unload");
+					}
+				}
+				$world = new QuarkWorld($this->world);
+				$this->tickSamples = [];
+				$this->sampling = true;
+				$start = hrtime(true);
+				$job = $this->editor->submit("chunk-benchmark", $world, Operations::fill($world, $box, $pattern), $box->volume(), $box);
+				$readyAt = null;
+				yield function() use ($job, $start, &$readyAt) : bool{
+					if($readyAt === null && $job->prepared){ $readyAt = hrtime(true) - $start; }
+					if(!$job->isFinished()){ return false; }
+					if($job->status !== JobStatus::Completed){ throw new \RuntimeException("Job {$job->id}: {$job->status->value}: {$job->error}"); }
+					return true;
+				};
+				$this->sampling = false;
+				$samples = $this->tickSamples;
+				$this->check($job->changed === $box->volume(), "Chunk benchmark $scenario changes every block");
+				$this->benchmarks[] = [
+					"scenario" => "fill $scenario chunks", "blocks" => $box->volume(), "chunks" => ChunkPlan::columns($box),
+					"prepared_wall_ns" => $readyAt ?? 0, "wall_ns" => hrtime(true) - $start, "editor_total_ns" => array_sum($samples),
+					"editor_max_tick_ns" => $samples === [] ? 0 : max($samples), "editor_ticks" => count($samples),
+					"tps_average" => $this->getServer()->getTicksPerSecondAverage(), "php_peak_bytes" => memory_get_peak_usage(true)
+				];
+				$undo = $this->editor->restore("chunk-benchmark", new QuarkWorld($this->world));
+				yield $this->await($undo);
+				$this->editor->forget("chunk-benchmark");
+				$this->checkpoint();
+			}
+			$this->stepTimeout = 30;
+		}
+	}
+
+	/** Chunks of the plan that still have a loader registered by an edit; pins from the suite itself are excluded. */
+	private function retainedChunks(ChunkPlan $plan) : int{
+		$count = 0;
+		foreach($plan->keys as $key){
+			$count += count($this->world->getChunkLoaders(ChunkPlan::x($key), ChunkPlan::z($key))) > 0 ? 1 : 0;
+		}
+		return $count;
 	}
 
 	private function tilesAndFluids() : \Generator{

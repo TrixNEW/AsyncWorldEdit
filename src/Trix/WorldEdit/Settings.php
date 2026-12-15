@@ -10,12 +10,21 @@ final readonly class Settings{
 		'budgetMicros' => ['editing', 'budget-micros'],
 		'maxBlocks' => ['editing', 'max-blocks'],
 		'maxJobs' => ['editing', 'max-jobs'],
+		'progressSeconds' => ['editing', 'progress-seconds'],
 		'historyBytes' => ['history', 'memory'],
 		'historyEntries' => ['history', 'entries'],
 		'clipboardBlocks' => ['clipboard', 'max-blocks'],
 		'clipboardBytes' => ['clipboard', 'memory'],
 		'workers' => ['schematics', 'workers'],
+		'loadChunks' => ['chunks', 'load'],
+		'generateChunks' => ['chunks', 'generate'],
+		'maxChunks' => ['chunks', 'max-chunks'],
+		'chunkConcurrency' => ['chunks', 'concurrency'],
+		'chunkStartsPerTick' => ['chunks', 'starts-per-tick'],
+		'chunkTimeoutSeconds' => ['chunks', 'timeout-seconds'],
 	];
+	/** Parameters that hold true or false rather than an integer. */
+	private const BOOLEANS = ['loadChunks', 'generateChunks'];
 	/** Flat keys used before config-version 2; the time budget replaced blocksPerTick. */
 	private const REMOVED = ['blocksPerTick'];
 
@@ -27,7 +36,14 @@ final readonly class Settings{
 		public int $historyEntries = 15,
 		public int $clipboardBlocks = 5000000,
 		public int $clipboardBytes = 134217728,
-		public int $workers = 1
+		public int $workers = 1,
+		public bool $loadChunks = true,
+		public bool $generateChunks = true,
+		public int $maxChunks = 1024,
+		public int $chunkConcurrency = 4,
+		public int $chunkStartsPerTick = 2,
+		public int $chunkTimeoutSeconds = 120,
+		public int $progressSeconds = 3
 	){
 		foreach([
 			'editing.budget-micros' => [$budgetMicros, 100, 10000],
@@ -38,10 +54,18 @@ final readonly class Settings{
 			'clipboard.max-blocks' => [$clipboardBlocks, 1, $maxBlocks],
 			'clipboard.memory' => [$clipboardBytes, 1048576, 1073741824],
 			'schematics.workers' => [$workers, 1, 4],
+			'chunks.max-chunks' => [$maxChunks, 1, 16384],
+			'chunks.concurrency' => [$chunkConcurrency, 1, 32],
+			'chunks.starts-per-tick' => [$chunkStartsPerTick, 1, 64],
+			'chunks.timeout-seconds' => [$chunkTimeoutSeconds, 1, 3600],
+			'editing.progress-seconds' => [$progressSeconds, 0, 60],
 		] as $name => [$value, $min, $max]){
 			if($value < $min || $value > $max){
 				throw new \InvalidArgumentException("config.toml: $name must be between $min and $max");
 			}
+		}
+		if($generateChunks && !$loadChunks){
+			throw new \InvalidArgumentException('config.toml: chunks.generate needs chunks.load');
 		}
 	}
 
@@ -57,7 +81,8 @@ final readonly class Settings{
 			}
 			if(array_key_exists($key, $values)){
 				$value = $values[$key];
-				$args[$parameter] = is_int($value) ? $value : throw new \InvalidArgumentException("config.toml: $section.$key must be an integer");
+				$boolean = in_array($parameter, self::BOOLEANS, true);
+				$args[$parameter] = $boolean ? (is_bool($value) ? $value : throw new \InvalidArgumentException("config.toml: $section.$key must be true or false")) : (is_int($value) ? $value : throw new \InvalidArgumentException("config.toml: $section.$key must be an integer"));
 			}
 		}
 		foreach($config as $name => $values){

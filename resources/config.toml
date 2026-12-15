@@ -8,6 +8,8 @@ budget-micros = 2000
 max-blocks = 10000000
 # Operations queued across all players. Each player runs one at a time.
 max-jobs = 16
+# Seconds between progress messages to the player while an operation runs; 0 turns them off.
+progress-seconds = 3
 
 [history]
 # Undo and redo memory shared by all players, in bytes (256 MiB). Oldest steps go first.
@@ -25,3 +27,19 @@ memory = 134217728
 [schematics]
 # Threads for schematic files (1-4), started on demand.
 workers = 1
+
+[chunks]
+# Edits touch chunks that are loaded and populated. Chunks an operation needs are prepared first, held for the
+# whole operation and released afterwards; no block changes until every one of them is ready.
+# Load unloaded chunks from disk. When false, an operation over unloaded chunks is refused.
+load = true
+# Generate and populate chunks that do not exist yet. Needs load. Undo, copy and count never generate.
+generate = true
+# Most chunks one operation may hold at once, counting chunks that are already loaded.
+max-chunks = 1024
+# Chunks generating at the same time across all operations. Quark also queues generation of its own.
+concurrency = 4
+# Chunks loaded from disk or sent to generation per tick across all operations; loading reads the disk on the main thread.
+starts-per-tick = 2
+# An operation fails if its chunks make no progress for this many seconds.
+timeout-seconds = 120

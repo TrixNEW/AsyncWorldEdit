@@ -20,6 +20,9 @@ final class ChangeSet{
 	/** @var array<int, array{?string, ?string}> */
 	private array $tiles = [];
 	private int $tileBytes = 0;
+	/** @var array<int, true> chunks holding at least one change, so undo prepares only those */
+	private array $chunks = [];
+	private int $lastChunk = PHP_INT_MIN;
 	/** @var array{int, int, int, int, int, int} */
 	private array $box = [PHP_INT_MAX, PHP_INT_MAX, PHP_INT_MAX, PHP_INT_MIN, PHP_INT_MIN, PHP_INT_MIN];
 
@@ -36,6 +39,12 @@ final class ChangeSet{
 		if($x > $box[3]){ $box[3] = $x; }
 		if($y > $box[4]){ $box[4] = $y; }
 		if($z > $box[5]){ $box[5] = $z; }
+		// Inlined ChunkPlan::key(): this runs for every changed block.
+		$chunk = (($x >> 4) << 32) | (($z >> 4) & 0xFFFFFFFF);
+		if($chunk !== $this->lastChunk){
+			$this->lastChunk = $chunk;
+			$this->chunks[$chunk] = true;
+		}
 		if(strlen($this->records) === self::BLOCK * self::RECORD){
 			$this->seal();
 		}
@@ -56,8 +65,13 @@ final class ChangeSet{
 		return $this->count === 0 ? null : new Region(...$this->box);
 	}
 
+	/** @return array<int, true> keys of every chunk that holds a change, see ChunkPlan::key() */
+	public function chunks() : array{
+		return $this->chunks;
+	}
+
 	public function bytes() : int{
-		return 256 + $this->sealedBytes + count($this->sealed) * 64 + strlen($this->records) + $this->tileBytes;
+		return 256 + count($this->chunks) * 56 + $this->sealedBytes + count($this->sealed) * 64 + strlen($this->records) + $this->tileBytes;
 	}
 
 	/** @return \Generator<int, array{int, int, int, BlockValue, BlockValue}, void, void> */

@@ -26,10 +26,25 @@ final class Job{
 	public readonly ChangeSet $history;
 	/** @var array{ChangeSet, bool}|null the history entry and direction while undoing or redoing */
 	public ?array $restoring = null;
+	/** Whether every planned chunk is loaded, populated and retained; no block is touched before then. */
+	public bool $prepared = false;
+	/** Chunks of the plan that are ready. */
+	public int $chunksReady = 0;
+	/** Index in the plan of the next chunk to start preparing. */
+	public int $chunkCursor = 0;
+	/** @var array<int, true> chunks started but still generating, by chunk key */
+	public array $chunksPending = [];
+	/** Whether any chunk needed work, so the owner is told when preparation ends. */
+	public bool $waited = false;
+	/** Last time preparation made progress, for the stall timeout; hrtime nanoseconds. */
+	public int $progressAt = 0;
+	/** Last time progress was reported; hrtime nanoseconds. */
+	public int $reportedAt;
 
 	/**
 	 * @param Steps $steps
 	 * @param (\Closure(self) : void)|null $onDone
+	 * @param (\Closure(self) : void)|null $onProgress
 	 */
 	public function __construct(
 		public readonly int $id,
@@ -40,9 +55,28 @@ final class Job{
 		public readonly ?Region $bounds = null,
 		public readonly ?Mask $mask = null,
 		public readonly bool $record = true,
-		private ?\Closure $onDone = null
+		private ?\Closure $onDone = null,
+		public readonly ?ChunkPlan $plan = null,
+		private ?\Closure $onProgress = null
 	){
 		$this->history = new ChangeSet($world->id());
+		$this->reportedAt = hrtime(true);
+		$this->prepared = $plan === null;
+	}
+
+	/** Chunks started but not ready yet. */
+	public function pendingChunks() : int{
+		return count($this->chunksPending);
+	}
+
+	public function chunksTotal() : int{
+		return $this->plan?->count() ?? 0;
+	}
+
+	/** @internal Called by the editor at most once per reporting interval. */
+	public function report() : void{
+		$this->reportedAt = hrtime(true);
+		$this->onProgress?->__invoke($this);
 	}
 
 	public function cancel() : void{
@@ -66,6 +100,7 @@ final class Job{
 		$this->steps = null;
 		$onDone = $this->onDone;
 		$this->onDone = null;
+		$this->onProgress = null;
 		$onDone?->__invoke($this);
 	}
 }

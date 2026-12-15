@@ -11,6 +11,7 @@ declare(strict_types=1);
 use Trix\WorldEdit\Settings;
 use Trix\WorldEdit\clipboard\Clipboard;
 use Trix\WorldEdit\engine\BlockValue;
+use Trix\WorldEdit\engine\ChunkPlan;
 use Trix\WorldEdit\engine\ClipboardOperations;
 use Trix\WorldEdit\engine\Editor;
 use Trix\WorldEdit\engine\Job;
@@ -36,6 +37,20 @@ abstract class PackedWorld{
 	public function maxY() : int{ return 256; }
 	public function acquire(int $chunkX, int $chunkZ) : void{}
 	public function release() : void{}
+	/** @var array<int, string> chunk key => 'cold' (one load) or 'missing' (generates over three polls) */
+	public array $chunkState = [];
+	/** @var array<int, int> */
+	public array $generating = [];
+	public function isReady(int $chunkX, int $chunkZ) : bool{ return !isset($this->chunkState[ChunkPlan::key($chunkX, $chunkZ)]); }
+	public function prepare(int $chunkX, int $chunkZ, bool $load, bool $generate) : bool{
+		$key = ChunkPlan::key($chunkX, $chunkZ);
+		if(!isset($this->chunkState[$key])){ return true; }
+		$this->generating[$key] ??= 3;
+		if($this->chunkState[$key] === 'missing' && --$this->generating[$key] > 0){ return false; }
+		unset($this->chunkState[$key], $this->generating[$key]);
+		return true;
+	}
+	public function releaseChunks() : void{ $this->generating = []; }
 	protected function index(int $x, int $y, int $z) : int{ return (($y * SIZE + $z) * SIZE + $x) * 4; }
 	public function stateAt(int $x, int $y, int $z) : int{ return unpack('V', $this->states, $this->index($x, $y, $z))[1]; }
 	public function read(int $x, int $y, int $z) : BlockValue{
@@ -134,6 +149,41 @@ $results['4 concurrent fills of 65536 blocks'] = [
 ];
 for($owner = 0; $owner < 4; ++$owner){
 	$editor->forget("player$owner");
+}
+
+if(!$legacy){
+	// Scheduling cost of preparing 64 chunks before a 262144-block fill. Real load and generation cost comes from
+	// tools/integration; here a load is free and a generation takes three polls, so this shows only how the editor
+	// spends ticks, how many are spent before the first write, and that the rest of the edit is unchanged.
+	foreach(['loaded' => null, 'unloaded' => 'cold', 'ungenerated' => 'missing'] as $label => $state){
+		$world = new Bench();
+		$region = new Region(0, 0, 0, 127, 63, 127);
+		for($x = 0; $x < 8 && $state !== null; ++$x){
+			for($z = 0; $z < 8; ++$z){
+				$world->chunkState[ChunkPlan::key($x, $z)] = $state;
+			}
+		}
+		$job = $editor->submit('bench', $world, Operations::fill($world, $region, $stone), $region->volume(), $region);
+		$ticks = [];
+		$preparingTicks = 0;
+		$start = hrtime(true);
+		while(!$job->isFinished()){
+			$tickStart = hrtime(true);
+			$editor->tick();
+			$ticks[] = hrtime(true) - $tickStart;
+			$preparingTicks += $job->prepared ? 0 : 1;
+		}
+		sort($ticks);
+		$results["fill 1048576 blocks, $label chunks"] = [
+			'status' => $job->status->value,
+			'preparing_ticks' => $preparingTicks,
+			'ticks' => count($ticks),
+			'ms_total' => round((hrtime(true) - $start) / 1e6, 1),
+			'tick_p95_ms' => round($ticks[(int) floor((count($ticks) - 1) * 0.95)] / 1e6, 3),
+			'tick_max_ms' => round(max($ticks) / 1e6, 3),
+		];
+		$editor->forget('bench');
+	}
 }
 
 $world = new Bench();

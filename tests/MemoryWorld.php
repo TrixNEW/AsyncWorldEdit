@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Trix\WorldEdit\tests;
 
 use Trix\WorldEdit\engine\BlockValue;
+use Trix\WorldEdit\engine\ChunkPlan;
 use Trix\WorldEdit\engine\WorldAccess;
 
 final class MemoryWorld implements WorldAccess{
@@ -18,7 +19,81 @@ final class MemoryWorld implements WorldAccess{
 	/** @var (\Closure() : void)|null */
 	public ?\Closure $afterWrite = null;
 
+	/**
+	 * Chunks that are not ready, by ChunkPlan key: 'cold' loads in one call, 'missing' generates over $generationPolls polls.
+	 * Every other chunk is loaded and populated.
+	 * @var array<int, 'cold'|'missing'>
+	 */
+	public array $chunks = [];
+	/** Polls a missing chunk needs after generation starts. */
+	public int $generationPolls = 3;
+	/** @var array<int, int> chunk key => polls left while generating */
+	public array $generating = [];
+	/** @var array<int, true> */
+	public array $retained = [];
+	/** @var array<int, string> chunk key => failure raised when its generation finishes */
+	public array $generationFailures = [];
+	public int $loads = 0;
+	public int $generations = 0;
+	public int $peakGenerating = 0;
+	public int $peakRetained = 0;
+	public int $releases = 0;
+	/** @var array<int, true> chunks whose blocks were written, to prove nothing is written before preparation ends */
+	public array $touched = [];
+	/** @var (\Closure(int, int) : void)|null runs when a chunk is prepared, to simulate other activity */
+	public ?\Closure $onPrepare = null;
+
 	public function __construct(private string $name = 'test'){}
+
+	public function isReady(int $chunkX, int $chunkZ) : bool{
+		return !isset($this->chunks[ChunkPlan::key($chunkX, $chunkZ)]);
+	}
+
+	public function prepare(int $chunkX, int $chunkZ, bool $load, bool $generate) : bool{
+		if(!$this->valid){
+			throw new \RuntimeException('World is no longer loaded');
+		}
+		$key = ChunkPlan::key($chunkX, $chunkZ);
+		$this->retained[$key] = true;
+		$this->peakRetained = max($this->peakRetained, count($this->retained));
+		($this->onPrepare)?->__invoke($chunkX, $chunkZ);
+		$state = $this->chunks[$key] ?? null;
+		if($state === null){
+			return true;
+		}
+		if(!$load){
+			throw new \RuntimeException("Chunk $chunkX,$chunkZ is not loaded");
+		}
+		if($state === 'cold'){
+			++$this->loads;
+			unset($this->chunks[$key]);
+			return true;
+		}
+		if(!$generate){
+			throw new \RuntimeException("Chunk $chunkX,$chunkZ is not generated");
+		}
+		if(!isset($this->generating[$key])){
+			++$this->generations;
+			$this->generating[$key] = $this->generationPolls;
+			$this->peakGenerating = max($this->peakGenerating, count($this->generating));
+			return false;
+		}
+		if(--$this->generating[$key] > 0){
+			return false;
+		}
+		unset($this->generating[$key]);
+		if(isset($this->generationFailures[$key])){
+			throw new \RuntimeException($this->generationFailures[$key]);
+		}
+		unset($this->chunks[$key]);
+		return true;
+	}
+
+	public function releaseChunks() : void{
+		++$this->releases;
+		$this->retained = [];
+		$this->generating = [];
+	}
 
 	public function id() : string{ return $this->name; }
 
@@ -47,6 +122,10 @@ final class MemoryWorld implements WorldAccess{
 	}
 
 	private function checkPinned(int $x, int $z) : void{
+		$this->touched[ChunkPlan::key($x >> 4, $z >> 4)] = true;
+		if(isset($this->chunks[ChunkPlan::key($x >> 4, $z >> 4)])){
+			throw new \LogicException("Block $x,$z is in a chunk that is not ready");
+		}
 		if($this->strict && $this->acquired !== [$x >> 4, $z >> 4]){
 			throw new \LogicException("Block $x,$z accessed without its chunk acquired");
 		}

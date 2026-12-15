@@ -27,6 +27,6 @@ final class HistoryCommands{
 
 	private function status(Player $player) : void{
 		$job = $this->edits->editor->active(Sessions::owner($player));
-		$player->sendMessage($job === null ? 'No active operation.' : "Job {$job->id}: {$job->visited}/{$job->limit} work units, {$job->changed} changes.");
+		$player->sendMessage($job === null ? 'No active operation.' : Edits::progress($job));
 	}
 }

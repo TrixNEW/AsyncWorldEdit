@@ -24,6 +24,7 @@ use quark\inventory\InventoryHolder;
 use quark\world\ChunkLoader;
 use quark\world\format\Chunk;
 use quark\world\World;
+use Trix\WorldEdit\engine\ChunkPlan;
 
 /**
  * Edits go through World::setBlockAt(), so lighting, tiles, neighbour updates, persistence and clients stay in sync.
@@ -36,7 +37,16 @@ final class QuarkWorld implements WorldAccess{
 	/** Saved data carries a data version under either name: early Quark 6 builds wrote QUARKDataVersion. */
 	private const IGNORED_TILE_KEYS = [Tile::TAG_ID, Tile::TAG_X, Tile::TAG_Y, Tile::TAG_Z, 'PMMPDataVersion', 'QUARKDataVersion'];
 
+	/** Population is requested again at most this many times when the chunk changes underneath it. */
+	private const POPULATION_ATTEMPTS = 3;
+
 	private ?ChunkLoader $loader = null;
+	/** Holds every prepared chunk until releaseChunks(); separate from the per-tick pin of acquire(). */
+	private ?ChunkLoader $retainer = null;
+	/** @var array<int, int> chunk key => attempts, for chunks the retainer is registered on */
+	private array $retained = [];
+	/** @var array<int, ChunkRequest> */
+	private array $requests = [];
 	private ?Chunk $chunk = null;
 	private int $chunkX = 0;
 	private int $chunkZ = 0;
@@ -70,6 +80,74 @@ final class QuarkWorld implements WorldAccess{
 
 	public function maxY() : int{
 		return $this->maxY;
+	}
+
+	public function isReady(int $chunkX, int $chunkZ) : bool{
+		return $this->world->getChunk($chunkX, $chunkZ)?->isPopulated() === true;
+	}
+
+	/**
+	 * Runs on the main thread. Reading an unloaded chunk is the one synchronous step Quark offers, so the editor
+	 * budgets those calls. Generation is Quark's asynchronous population; its promise settles on this thread.
+	 */
+	public function prepare(int $chunkX, int $chunkZ, bool $load, bool $generate) : bool{
+		if(!$this->world->isLoaded()){
+			throw new \RuntimeException('World is no longer loaded');
+		}
+		$key = ChunkPlan::key($chunkX, $chunkZ);
+		if(!isset($this->retained[$key])){
+			// Retain first so the chunk cannot unload between loading it and editing it, and so the
+			// population request below is cancelled if this job releases the chunk while it is still queued.
+			$this->retainer ??= new ChunkLoader();
+			$this->world->registerChunkLoader($this->retainer, $chunkX, $chunkZ, false);
+			$this->retained[$key] = 0;
+		}
+		$request = $this->requests[$key] ?? null;
+		if($request !== null){
+			if($request->error !== null){
+				unset($this->requests[$key]);
+				throw new \RuntimeException("Chunk $chunkX,$chunkZ failed to generate: " . $request->error->getMessage(), 0, $request->error);
+			}
+			if(!$request->done){
+				return false;
+			}
+			unset($this->requests[$key]);
+		}
+		$chunk = $this->world->getChunk($chunkX, $chunkZ);
+		if($chunk === null){
+			if(!$load){
+				throw new \RuntimeException("Chunk $chunkX,$chunkZ is not loaded and chunks.load is off");
+			}
+			$chunk = $this->world->loadChunk($chunkX, $chunkZ);
+		}
+		if($chunk !== null && $chunk->isPopulated()){
+			return true;
+		}
+		if(!$generate){
+			throw new \RuntimeException("Chunk $chunkX,$chunkZ is not " . ($chunk === null ? 'generated' : 'populated') . '; turn on chunks.generate or explore it first');
+		}
+		if(++$this->retained[$key] > self::POPULATION_ATTEMPTS){
+			throw new \RuntimeException("Chunk $chunkX,$chunkZ kept changing while it was generated");
+		}
+		$request = $this->requests[$key] = new ChunkRequest();
+		$this->world->requestChunkPopulation($chunkX, $chunkZ, $this->retainer)->observe(
+			static function() use ($request) : void{ $request->done = true; },
+			static function(\Throwable $error) use ($request) : void{ $request->error = $error; }
+		);
+		// A chunk that was already populated, or a request that failed at once, settles before this returns.
+		return $this->prepare($chunkX, $chunkZ, $load, $generate);
+	}
+
+	public function releaseChunks() : void{
+		$retainer = $this->retainer;
+		$retained = $this->retained;
+		$this->retained = [];
+		$this->requests = [];
+		if($retainer !== null && $this->world->isLoaded()){
+			foreach($retained as $key => $_){
+				$this->world->unregisterChunkLoader($retainer, ChunkPlan::x($key), ChunkPlan::z($key));
+			}
+		}
 	}
 
 	public function acquire(int $chunkX, int $chunkZ) : void{

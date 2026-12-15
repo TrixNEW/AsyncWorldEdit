@@ -24,6 +24,9 @@ final class Editor{
 	private int $rotation = 0;
 	private bool $ticking = false;
 	private bool $closed = false;
+	/** Chunks generating across all jobs, and chunk starts spent so far this tick. */
+	private int $chunksPending = 0;
+	private int $chunkStarts = 0;
 	public int $lastTickNanos = 0;
 
 	/** @param (\Closure(bool) : void)|null $activity told when the first job arrives and the last one leaves */
@@ -35,10 +38,15 @@ final class Editor{
 	 * Jobs that write must reserve the box they touch; overlapping reservations in a world are refused.
 	 * Jobs without bounds can only yield read-only steps.
 	 *
+	 * Before its first step a job prepares its chunks: $chunks, or else the chunks under $bounds with generation
+	 * allowed. Every chunk is loaded, populated and retained before any block changes, so a chunk that cannot be
+	 * prepared fails the job with nothing written. Pass a plan without generation for reads.
+	 *
 	 * @param Steps $steps
 	 * @param (\Closure(Job) : void)|null $onDone
+	 * @param (\Closure(Job) : void)|null $onProgress called every progress-seconds while the job runs, and when preparation ends
 	 */
-	public function submit(string $owner, WorldAccess $world, \Generator $steps, int $limit, ?Region $bounds = null, ?Mask $mask = null, ?\Closure $onDone = null, bool $record = true) : Job{
+	public function submit(string $owner, WorldAccess $world, \Generator $steps, int $limit, ?Region $bounds = null, ?Mask $mask = null, ?\Closure $onDone = null, bool $record = true, ?ChunkPlan $chunks = null, ?\Closure $onProgress = null) : Job{
 		if($owner === '' || strlen($owner) > 128 || str_contains($owner, "\0")){
 			throw new \InvalidArgumentException('Invalid operation owner');
 		}
@@ -64,7 +72,11 @@ final class Editor{
 				}
 			}
 		}
-		$job = new Job($this->nextId++, $owner, $world, $steps, $limit, $bounds, $mask, $record, $onDone);
+		$chunks ??= $bounds === null ? null : ChunkPlan::region($bounds, true, $this->settings->maxChunks);
+		if($chunks !== null && $chunks->count() > $this->settings->maxChunks){
+			throw new \InvalidArgumentException("Operation touches {$chunks->count()} chunks; the limit is {$this->settings->maxChunks} (chunks.max-chunks)");
+		}
+		$job = new Job($this->nextId++, $owner, $world, $steps, $limit, $bounds, $mask, $record, $onDone, $chunks === null || $chunks->count() === 0 ? null : $chunks, $onProgress);
 		$this->jobs[$job->id] = $job;
 		$this->owners[$owner] = $job;
 		if(count($this->jobs) === 1){
@@ -86,7 +98,8 @@ final class Editor{
 				yield [$x, $y, $z, $before, $after];
 			}
 		})();
-		$job = $this->submit($owner, $world, $steps, max(1, $entry->count()), $entry->bounds(), onDone: $onDone, record: false);
+		// Only chunks that hold changes are prepared, and they already existed when the edit was made.
+		$job = $this->submit($owner, $world, $steps, max(1, $entry->count()), $entry->bounds(), onDone: $onDone, record: false, chunks: ChunkPlan::keys($entry->chunks(), false, $this->settings->maxChunks));
 		$job->restoring = [$entry, $redo];
 		$this->history->pin($entry);
 		return $job;
@@ -117,6 +130,11 @@ final class Editor{
 		$this->ticking = true;
 		$start = hrtime(true);
 		$deadline = $start + $this->settings->budgetMicros * 1000;
+		$this->chunkStarts = 0;
+		$this->chunksPending = 0;
+		foreach($this->jobs as $job){
+			$this->chunksPending += count($job->chunksPending);
+		}
 		try{
 			$available = $this->settings->historyBytes - $this->historyBytes();
 			$ids = array_keys($this->jobs);
@@ -145,12 +163,29 @@ final class Editor{
 					$this->finish($job, JobStatus::Failed, $e->getMessage());
 				}
 			}
+			$this->reportProgress();
 			$this->lastTickNanos = hrtime(true) - $start;
 			$this->ticking = false;
 		}
 	}
 
 	private function run(Job $job, int $until, int $quota, int &$available) : int{
+		if(!$job->prepared){
+			// The tick's cleanup settles cancelled jobs and unloaded worlds.
+			if($job->cancelled || !$job->world->isValid()){
+				return 0;
+			}
+			try{
+				$this->prepare($job, $until);
+			}catch(\Throwable $e){
+				// Nothing has been written yet, so the world is untouched.
+				$this->finish($job, JobStatus::Failed, $e->getMessage());
+				return 0;
+			}
+			if(!$job->prepared){
+				return 0;
+			}
+		}
 		$job->status = JobStatus::Running;
 		$world = $job->world;
 		$minY = $world->minY();
@@ -204,6 +239,84 @@ final class Editor{
 		return $job->visited - $visited;
 	}
 
+	/**
+	 * Advances a job's chunks: polls the ones generating, then starts more while the time slice, the per-tick start
+	 * count and the shared generation limit allow. Ready chunks cost nothing but retention; loading and generation
+	 * are what the limits spend on. The job becomes prepared when every chunk of its plan is ready and retained.
+	 */
+	private function prepare(Job $job, int $until) : void{
+		$plan = $job->plan ?? throw new \LogicException('Job has no chunk plan');
+		$world = $job->world;
+		$settings = $this->settings;
+		$generate = $plan->generate && $settings->generateChunks;
+		$total = $plan->count();
+		$job->status = JobStatus::Preparing;
+		if($job->progressAt === 0){
+			$job->progressAt = hrtime(true);
+		}
+		$ready = $job->chunksReady;
+		foreach(array_keys($job->chunksPending) as $key){
+			if($world->prepare(ChunkPlan::x($key), ChunkPlan::z($key), $settings->loadChunks, $generate)){
+				unset($job->chunksPending[$key]);
+				--$this->chunksPending;
+				++$job->chunksReady;
+			}
+		}
+		while($job->chunkCursor < $total){
+			$key = $plan->keys[$job->chunkCursor];
+			$x = ChunkPlan::x($key);
+			$z = ChunkPlan::z($key);
+			if(!$world->isReady($x, $z)){
+				if($this->chunksPending >= $settings->chunkConcurrency || $this->chunkStarts >= $settings->chunkStartsPerTick || hrtime(true) >= $until){
+					break;
+				}
+				++$this->chunkStarts;
+				$job->waited = true;
+			}
+			++$job->chunkCursor;
+			if($world->prepare($x, $z, $settings->loadChunks, $generate)){
+				++$job->chunksReady;
+			}else{
+				$job->chunksPending[$key] = true;
+				++$this->chunksPending;
+			}
+		}
+		$now = hrtime(true);
+		if($job->chunksReady > $ready){
+			$job->progressAt = $now;
+		}
+		if($job->chunksReady >= $total){
+			$job->prepared = true;
+			$job->progressAt = 0;
+			if($job->waited){
+				$this->safely($job->report(...));
+			}
+		}elseif($now - $job->progressAt > $settings->chunkTimeoutSeconds * 1000000000){
+			throw new \RuntimeException("Timed out waiting for chunks: {$job->chunksReady}/$total ready, {$job->pendingChunks()} still generating");
+		}
+	}
+
+	private function reportProgress() : void{
+		$interval = $this->settings->progressSeconds * 1000000000;
+		if($interval === 0){
+			return;
+		}
+		$now = hrtime(true);
+		foreach($this->jobs as $job){
+			if($now - $job->reportedAt >= $interval){
+				$this->safely($job->report(...));
+			}
+		}
+	}
+
+	/** Progress messages must never fail a job or the tick. */
+	private function safely(\Closure $callback) : void{
+		try{
+			$callback();
+		}catch(\Throwable){
+		}
+	}
+
 	/** Evicts old history to make room for running jobs, returning the bytes left after $cost. */
 	private function reclaim(int $cost) : int{
 		$live = $this->historyBytes() - $this->history->bytes();
@@ -242,9 +355,17 @@ final class Editor{
 
 	public function forget(string $owner) : void{
 		$this->history->forgetOwner($owner);
-		if(isset($this->owners[$owner])){
+		$job = $this->owners[$owner] ?? null;
+		if($job !== null){
 			// Finish instead of cancelling: nobody could undo half of a move or cut once its owner is gone.
 			$this->forgotten[$owner] = true;
+			// A job still preparing has written nothing, so stop spending chunk loads and generation on it.
+			if(!$job->prepared){
+				$job->cancel();
+				if(!$this->ticking){
+					$this->finish($job, JobStatus::Cancelled, 'Owner left before the chunks were ready');
+				}
+			}
 		}
 	}
 
@@ -282,12 +403,16 @@ final class Editor{
 			return;
 		}
 		unset($this->jobs[$job->id], $this->owners[$job->owner]);
-		try{
-			$job->world->release();
-		}catch(\Throwable $e){
-			$status = JobStatus::Failed;
-			$error ??= $e->getMessage();
+		foreach([$job->world->release(...), $job->world->releaseChunks(...)] as $release){
+			try{
+				$release();
+			}catch(\Throwable $e){
+				$status = JobStatus::Failed;
+				$error ??= $e->getMessage();
+			}
 		}
+		$this->chunksPending = max(0, $this->chunksPending - count($job->chunksPending));
+		$job->chunksPending = [];
 		$forgotten = isset($this->forgotten[$job->owner]);
 		$keep =!$this->closed && !$forgotten && $job->world->isValid();
 		$key = History::key($job->owner, $job->world->id());

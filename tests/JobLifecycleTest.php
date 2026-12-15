@@ -64,7 +64,7 @@ final class JobLifecycleTest extends TestCase{
 	}
 
 	public function testHistoryLimitEvictsOldEntriesBeforeFailingNewEdits() : void{
-		$editor = new Editor(new Settings(historyBytes: 1048576));
+		$editor = new Editor(new Settings(historyBytes: 1048576, maxChunks: 16384));
 		$world = new MemoryWorld();
 		mt_srand(1);
 		// Random states compress poorly, so a few entries are enough to reach the limit.
