@@ -34,7 +34,11 @@ final class Main extends PluginBase{
 		$sessions = new Sessions($settings->clipboardBytes);
 		$this->outlines = new Outlines($this->getScheduler(), $sessions);
 		$this->editor = new Editor($settings, $this->editActivity(...));
-		$this->files = new SchematicService($this->getDataFolder() . 'schematics', $settings->workers, $settings->clipboardBlocks, $this->getServer()->getTickSleeper(), $this->workerActivity(...));
+		$schematics = rtrim($this->getDataFolder(), '/\\') . DIRECTORY_SEPARATOR . 'schematics';
+		if(!is_dir($schematics) && !@mkdir($schematics, 0700, true) && !is_dir($schematics)){
+			throw new \RuntimeException('Cannot create schematics folder');
+		}
+		$this->files = new SchematicService($schematics,$settings->workers, $settings->clipboardBlocks, $this->getServer()->getTickSleeper(), $this->workerActivity(...));
 		$this->edits = new Edits($this->editor, $sessions, new BlockStates(), $this->outlines);
 		$this->schematics = new Schematics($this->files, $this->edits);
 		Commands::register($this, $this->edits, $this->schematics);
