@@ -90,7 +90,6 @@ final class Schematics{
 	public function cancel(Session $session) : void{
 		if($session->file !== null){
 			$this->files->cancel($session->file);
-			$session->file = null;
 		}
 	}
 

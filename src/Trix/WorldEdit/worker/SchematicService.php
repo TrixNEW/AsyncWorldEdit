@@ -54,9 +54,10 @@ final class SchematicService{
 	public function cancel(Promise $request) : void{
 		foreach($this->workers as $slot){
 			if($slot['deferred']?->promise === $request && $slot['request'] !== null){
-				// The worker stays busy until it reports back; its result is then ignored.
-				$slot['worker']->cancel($slot['request']);
-				$slot['deferred']->cancel();
+				// Keep the slot reserved until the worker reports back, even on cancellation.
+				if($slot['worker']->cancel($slot['request'])){
+					$slot['deferred']->cancel();
+				}
 				return;
 			}
 		}
@@ -91,7 +92,11 @@ final class SchematicService{
 			if($slot['request'] !== null){
 				$slot['worker']->cancel($slot['request']);
 			}
-			$slot['deferred']?->cancel();
+			try{
+				$slot['deferred']?->cancel();
+			}catch(Throwable $e){
+				\GlobalLogger::get()->logException($e);
+			}
 		}
 		foreach($workers as $slot){
 			$this->sleeper->removeNotifier($slot['notifier']);
@@ -104,11 +109,11 @@ final class SchematicService{
 
 	/** @return Promise<mixed> */
 	private function submit(string $operation, string $name, ?SchematicData $data) : Promise{
+		SchematicFileStore::validateName($name, allowBare: $operation === 'load');
+		$this->tick();
 		if($this->closed){
 			throw new RuntimeException('Schematic service is shut down');
 		}
-		$this->tick();
-		SchematicFileStore::validateName($name, allowBare: $operation === 'load');
 		$file = $operation === 'save' ? strtolower($name) : null;
 		$index = null;
 		foreach($this->workers as $workerIndex => $slot){
@@ -118,6 +123,9 @@ final class SchematicService{
 			if($index === null && $slot['request'] === null && !$slot['worker']->isTerminated()){
 				$index = $workerIndex;
 			}
+		}
+		if($index === null && count($this->workers) >= $this->workerCount){
+			throw new RuntimeException('All schematic workers are busy; retry shortly');
 		}
 		$payload = igbinary_serialize(['id' => $this->nextId, 'operation' => $operation, 'name' => $name, 'data' => $data]);
 		if($payload === null || strlen($payload) > self::MAX_PAYLOAD_BYTES){
@@ -137,9 +145,6 @@ final class SchematicService{
 	}
 
 	private function start() : int{
-		if(count($this->workers) >= $this->workerCount){
-			throw new RuntimeException('All schematic workers are busy; retry shortly');
-		}
 		$index = 0;
 		while(isset($this->workers[$index])){
 			++$index;
@@ -177,7 +182,7 @@ final class SchematicService{
 		}
 		$deferred = $slot['deferred'];
 		try{
-			if($deferred !== null && $slot['request'] !== null){
+			if($deferred !== null && $deferred->promise->isPending()){
 				$result = $payload === null ? null : igbinary_unserialize($payload);
 				if(!is_array($result)){
 					$deferred->reject(new RuntimeException('Schematic worker terminated'));

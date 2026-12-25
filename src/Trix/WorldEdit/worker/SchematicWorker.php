@@ -44,11 +44,13 @@ final class SchematicWorker extends Thread{
 		});
 	}
 
-	public function cancel(int $id) : void{
-		$this->synchronized(function() use ($id) : void{
-			if(($this->control["active"] ?? 0) === $id){
-				$this->control["cancelled"] = $id;
+	public function cancel(int $id) : bool{
+		return $this->synchronized(function() use ($id) : bool{
+			if(($this->control["active"] ?? 0) !== $id || ($this->control["committed"] ?? 0) === $id){
+				return false;
 			}
+			$this->control["cancelled"] = $id;
+			return true;
 		});
 	}
 
@@ -56,7 +58,7 @@ final class SchematicWorker extends Thread{
 		return $this->synchronized(function() : ?string{
 			$payload = $this->results["result"] ?? null;
 			if($payload !== null){
-				unset($this->results["result"], $this->control["active"]);
+				unset($this->results["result"], $this->control["active"], $this->control["committed"]);
 			}
 			return $payload;
 		});
@@ -104,9 +106,12 @@ final class SchematicWorker extends Thread{
 						throw new RuntimeException("Missing schematic save data");
 					}
 					$bytes = $codec->encode($data, pathinfo($name, PATHINFO_EXTENSION));
-					$store->save($name, $bytes, fn() : bool => $this->cancelled($id), function(Closure $publish) : void{
+					$store->save($name, $bytes, fn() : bool => $this->cancelled($id), function(Closure $publish) use ($id) : void{
 						// Cancellation and the final rename share the request lock.
-						$this->synchronized($publish);
+						$this->synchronized(function() use ($publish, $id) : void{
+							$publish();
+							$this->control["committed"] = $id;
+						});
 					});
 					$data = null;
 				}

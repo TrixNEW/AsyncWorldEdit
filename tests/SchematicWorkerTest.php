@@ -241,4 +241,31 @@ final class SchematicWorkerTest extends TestCase{
 		}
 		self::assertCount($before, ThreadManager::getInstance()->getAll());
 	}
+
+	public function testCancellingAfterPublicationStillReportsTheSave() : void{
+		$sleeper = new SleeperHandler();
+		$service = new SchematicService($this->directory, 1, 1000, $sleeper);
+		$data = new SchematicData(1, 1, 1, pack('V', 0), ['minecraft:air']);
+		$events = [];
+		try{
+			$request = $service->save('Published.schem', $data);
+			self::record($request, $events, 'save');
+			$path = $this->directory . DIRECTORY_SEPARATOR . 'Published.schem';
+			$deadline = microtime(true) + 3;
+			do{
+				clearstatcache(true, $path);
+				if(is_file($path)){
+					break;
+				}
+				usleep(1000);
+			}while(microtime(true) < $deadline);
+			self::assertFileExists($path);
+			self::assertTrue($request->isPending());
+			$service->cancel($request);
+			$this->waitFor($sleeper, $service, static fn() : bool => !$service->hasPending());
+			self::assertSame([['save', null]], $events);
+		}finally{
+			$service->shutdown();
+		}
+	}
 }

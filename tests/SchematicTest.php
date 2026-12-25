@@ -164,10 +164,12 @@ final class SchematicTest extends TestCase{
 			$store->save('Castle Spawn.schem', 'sponge');
 			self::assertSame('Castle Spawn.schem', $store->loadName('Castle Spawn'));
 			$store->save('Keep.MCSTRUCTURE', 'bedrock');
-			self::assertSame('bedrock', $store->read($store->loadName('Keep.MCSTRUCTURE')));
+			self::assertSame('Keep.MCSTRUCTURE', $store->loadName('keep'));
+			$store->save('Keep.v2.SCHEM', 'sponge');
+			self::assertSame('Keep.v2.SCHEM', $store->loadName('Keep.v2'));
 			$store->save('Castle Spawn.mcstructure', 'bedrock');
 			self::assertSame('bedrock', $store->read($store->loadName('Castle Spawn.mcstructure')));
-			$this->expectExceptionMessage('Include the file extension');
+			$this->expectExceptionMessage('More than one schematic has that name');
 			$store->loadName('Castle Spawn');
 		}finally{
 			foreach(glob($directory . DIRECTORY_SEPARATOR . '*') ?: [] as $file){

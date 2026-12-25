@@ -48,5 +48,5 @@ Curved selection outlines follow the selected blocks. Look targeting for `hpos1`
 - `config.toml` `[chunks]` turns loading and generation off, caps the chunks one operation may hold (`max-chunks`, default 1024) and sets the per-tick and concurrent limits. With both off, operations over unloaded chunks are refused as in earlier versions.
 - Cancelling keeps applied changes undoable. History is held in memory, shared under one limit with the oldest steps evicted first, and ends on disconnect, world unload or restart.
 - Sponge `.schem` v2/v3 imports accept states Quark resolves exactly. Bedrock `.mcstructure` imports and exports up to the clipboard block limit; an `asyncworldedit_origin` tag keeps the clipboard pivot.
-- Quote schematic filenames that contain spaces. Load accepts a bare name when it matches a single `.schem` or `.mcstructure` in the schematics folder. Save adds `.mcstructure` to a bare name.
+- Quote schematic filenames that contain spaces. Load matches a name without its extension case-insensitively when exactly one `.schem` or `.mcstructure` in the schematics folder matches. Save adds `.mcstructure` to a bare name.
 - Unsupported data fails explicitly: inventories and other item-bearing tiles, pistons, secondary block layers (waterlogging), legacy `.schematic`, entities, biomes, Java block entities and rotating block entities.

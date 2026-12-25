@@ -6,6 +6,7 @@ namespace Trix\WorldEdit\schematic;
 
 use InvalidArgumentException;
 use Closure;
+use DirectoryIterator;
 use RuntimeException;
 
 final class SchematicFileStore{
@@ -106,39 +107,49 @@ final class SchematicFileStore{
 	}
 
 	public static function validateName(string $name, bool $allowBare = false) : void{
-		if($allowBare && !str_contains($name, '.')){
-			$name .= '.schem';
-		}
-		if(!preg_match('/\A[a-z0-9][a-z0-9._ -]{0,127}(?<! )\.(?:schem|mcstructure|schematic)\z/i', $name) || str_contains($name, '..') || preg_match('/\A(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]) *(?:\.|$)/i', $name)){
+		$extension = self::extension($name);
+		$stem = $extension === null ? $name : substr($name, 0, -strlen($extension) - 1);
+		if(($extension === null && !$allowBare) || !preg_match('/\A[a-z0-9][a-z0-9._ -]{0,127}(?<![. ])\z/i', $stem) || str_contains($stem, '..') || preg_match('/\A(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]) *(?:\.|$)/i', $stem)){
 			throw new InvalidArgumentException('Use a filename such as castle.schem or "Castle Spawn.mcstructure" from the schematics folder');
 		}
 	}
 
 	public function loadName(string $name) : string{
 		self::validateName($name, allowBare: true);
-		if(str_contains($name, '.')){
+		if(self::extension($name) !== null){
 			return $name;
 		}
-		$matches = [];
-		foreach(['schem', 'mcstructure'] as $extension){
-			$file = "$name.$extension";
-			if(is_file($this->path($file))){
-				$matches[] = $file;
+		$this->checkDirectory();
+		$match = null;
+		foreach(new DirectoryIterator($this->directory) as $entry){
+			$extension = strtolower($entry->getExtension());
+			$file = $entry->getFilename();
+			if(($extension === 'schem' || $extension === 'mcstructure') && strcasecmp($name, substr($file, 0, -strlen($extension) - 1)) === 0 && !$entry->isLink() && $entry->isFile()){
+				if($match !== null){
+					throw new InvalidArgumentException('More than one schematic has that name. Use the full filename with its extension and capitalization.');
+				}
+				$match = $file;
 			}
 		}
-		return match(count($matches)){
-			1 => $matches[0],
-			0 => throw new RuntimeException('Schematic does not exist'),
-			default => throw new InvalidArgumentException('More than one schematic has that name. Include the file extension.')
-		};
+		return $match ?? throw new RuntimeException('Schematic does not exist');
 	}
 
-	private function path(string $name) : string{
-		self::validateName($name);
+	private static function extension(string $name) : ?string{
+		$dot = strrpos($name, '.');
+		$extension = $dot === false ? '' : strtolower(substr($name, $dot + 1));
+		return in_array($extension, ['schem', 'mcstructure', 'schematic'], true) ? $extension : null;
+	}
+
+	private function checkDirectory() : void{
 		clearstatcache(true, $this->directory);
 		if(is_link($this->directory) || realpath($this->directory) !== $this->directory){
 			throw new RuntimeException('Schematic directory was moved or replaced');
 		}
+	}
+
+	private function path(string $name) : string{
+		self::validateName($name);
+		$this->checkDirectory();
 		$path = $this->directory . DIRECTORY_SEPARATOR . $name;
 		clearstatcache(true, $path);
 		if(is_link($path) || (file_exists($path) && (!is_file($path) || realpath($path) !== $path))){
