@@ -14,6 +14,8 @@ use quark\block\Block;
 use quark\block\Piston;
 use quark\block\PistonArmCollision;
 use quark\block\RuntimeBlockStateRegistry;
+use quark\block\tile\BrushableBlock;
+use quark\block\tile\DecoratedPot;
 use quark\block\tile\ItemFrame;
 use quark\block\tile\Jukebox;
 use quark\block\tile\Lectern;
@@ -99,8 +101,8 @@ final class QuarkWorld implements WorldAccess{
 			// Retain first so the chunk cannot unload between loading it and editing it, and so the
 			// population request below is cancelled if this job releases the chunk while it is still queued.
 			$this->retainer ??= new ChunkLoader();
-			$this->world->registerChunkLoader($this->retainer, $chunkX, $chunkZ, false);
 			$this->retained[$key] = 0;
+			$this->world->registerChunkLoader($this->retainer, $chunkX, $chunkZ, false);
 		}
 		$request = $this->requests[$key] ?? null;
 		if($request !== null){
@@ -143,10 +145,18 @@ final class QuarkWorld implements WorldAccess{
 		$retained = $this->retained;
 		$this->retained = [];
 		$this->requests = [];
+		$error = null;
 		if($retainer !== null && $this->world->isLoaded()){
 			foreach($retained as $key => $_){
-				$this->world->unregisterChunkLoader($retainer, ChunkPlan::x($key), ChunkPlan::z($key));
+				try{
+					$this->world->unregisterChunkLoader($retainer, ChunkPlan::x($key), ChunkPlan::z($key));
+				}catch(\Throwable $e){
+					$error ??= $e;
+				}
 			}
+		}
+		if($error !== null){
+			throw $error;
 		}
 	}
 
@@ -163,17 +173,18 @@ final class QuarkWorld implements WorldAccess{
 			throw new \RuntimeException("Chunk $chunkX,$chunkZ is not populated; wait for generation before editing it");
 		}
 		$this->loader ??= new ChunkLoader();
-		$this->world->registerChunkLoader($this->loader, $chunkX, $chunkZ, false);
 		$this->chunk = $chunk;
 		$this->chunkX = $chunkX;
 		$this->chunkZ = $chunkZ;
+		$this->world->registerChunkLoader($this->loader, $chunkX, $chunkZ, false);
 	}
 
 	public function release() : void{
-		if($this->chunk !== null && $this->loader !== null && $this->world->isLoaded()){
+		$chunk = $this->chunk;
+		$this->chunk = null;
+		if($chunk !== null && $this->loader !== null && $this->world->isLoaded()){
 			$this->world->unregisterChunkLoader($this->loader, $this->chunkX, $this->chunkZ);
 		}
-		$this->chunk = null;
 	}
 
 	public function stateAt(int $x, int $y, int $z) : int{
@@ -296,7 +307,11 @@ final class QuarkWorld implements WorldAccess{
 	}
 
 	private static function isItemBearing(?string $tileClass) : bool{
-		return $tileClass !== null && (is_a($tileClass, InventoryHolder::class, true) || is_a($tileClass, ItemFrame::class, true) || is_a($tileClass, Jukebox::class, true) || is_a($tileClass, Lectern::class, true));
+		return $tileClass !== null && (
+			is_a($tileClass, InventoryHolder::class, true) || is_a($tileClass, ItemFrame::class, true) ||
+			is_a($tileClass, Jukebox::class, true) || is_a($tileClass, Lectern::class, true) ||
+			is_a($tileClass, DecoratedPot::class, true) || is_a($tileClass, BrushableBlock::class, true)
+		);
 	}
 
 	private static function assertSupportedTile(string $tileClass) : void{

@@ -82,6 +82,32 @@ final class ChunkPreparationTest extends TestCase{
 		self::assertSame('completed', $job->status->value);
 	}
 
+	public function testPreparationOverBudgetDefersTheFirstWrite() : void{
+		$world = new MemoryWorld();
+		$world->onPrepare = static function() : void{ usleep(20000); };
+		$editor = new Editor(new Settings(budgetMicros: 10000));
+		$job = $this->fill($editor, $world, self::strip(2));
+		$editor->tick();
+		self::assertSame(1, $job->chunksReady);
+		$editor->tick();
+		self::assertTrue($job->prepared);
+		self::assertSame(0, $world->writes);
+		$editor->forget('a');
+		self::assertSame('cancelled', $job->status->value);
+		$this->assertUntouched($world);
+	}
+
+	public function testCancellationDuringPreparationStopsBeforeTheNextChunk() : void{
+		$world = new MemoryWorld();
+		$editor = new Editor(new Settings());
+		$job = $this->fill($editor, $world, self::strip(4));
+		$world->onPrepare = $job->cancel(...);
+		$editor->tick();
+		self::assertSame('cancelled', $job->status->value);
+		self::assertSame(1, $world->peakRetained);
+		$this->assertUntouched($world);
+	}
+
 	public function testGenerationConcurrencyAndStartsAreBounded() : void{
 		$world = new MemoryWorld();
 		self::mark($world, 'missing', 20);

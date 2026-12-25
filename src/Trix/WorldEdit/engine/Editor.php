@@ -182,7 +182,7 @@ final class Editor{
 				$this->finish($job, JobStatus::Failed, $e->getMessage());
 				return 0;
 			}
-			if(!$job->prepared){
+			if(!$job->prepared || $job->cancelled || hrtime(true) >= $until){
 				return 0;
 			}
 		}
@@ -256,13 +256,19 @@ final class Editor{
 		}
 		$ready = $job->chunksReady;
 		foreach(array_keys($job->chunksPending) as $key){
+			if($job->cancelled || hrtime(true) >= $until){
+				break;
+			}
+			unset($job->chunksPending[$key]);
+			--$this->chunksPending;
 			if($world->prepare(ChunkPlan::x($key), ChunkPlan::z($key), $settings->loadChunks, $generate)){
-				unset($job->chunksPending[$key]);
-				--$this->chunksPending;
 				++$job->chunksReady;
+			}else{
+				$job->chunksPending[$key] = true;
+				++$this->chunksPending;
 			}
 		}
-		while($job->chunkCursor < $total && hrtime(true) < $until){
+		while(!$job->cancelled && $job->chunkCursor < $total && hrtime(true) < $until){
 			$key = $plan->keys[$job->chunkCursor];
 			$x = ChunkPlan::x($key);
 			$z = ChunkPlan::z($key);
@@ -280,6 +286,9 @@ final class Editor{
 				$job->chunksPending[$key] = true;
 				++$this->chunksPending;
 			}
+		}
+		if($job->cancelled){
+			return;
 		}
 		$now = hrtime(true);
 		if($job->chunksReady > $ready){
@@ -359,11 +368,10 @@ final class Editor{
 		if($job !== null){
 			// Finish instead of cancelling: nobody could undo half of a move or cut once its owner is gone.
 			$this->forgotten[$owner] = true;
-			// A job still preparing has written nothing, so stop spending chunk loads and generation on it.
-			if(!$job->prepared){
+			if(!$job->prepared || $job->status === JobStatus::Preparing){
 				$job->cancel();
 				if(!$this->ticking){
-					$this->finish($job, JobStatus::Cancelled, 'Owner left before the chunks were ready');
+					$this->finish($job, JobStatus::Cancelled, 'Owner left before the operation started');
 				}
 			}
 		}

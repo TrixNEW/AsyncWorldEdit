@@ -12,6 +12,8 @@ use quark\block\BaseSign;
 use quark\block\Piston;
 use quark\block\PistonArmCollision;
 use quark\block\RuntimeBlockStateRegistry;
+use quark\block\tile\BrushableBlock as BrushableBlockTile;
+use quark\block\tile\DecoratedPot as DecoratedPotTile;
 use quark\block\tile\ItemFrame as ItemFrameTile;
 use quark\block\tile\Jukebox as JukeboxTile;
 use quark\block\tile\Lectern as LecternTile;
@@ -113,6 +115,21 @@ final class QuarkWorldAuditTest extends TestCase{
 		}finally{ $adapter->release(); }
 	}
 
+	public function testChunkReleaseContinuesAfterAnObserverThrows() : void{
+		$world = self::world(new Chunk([], true));
+		$adapter = new QuarkWorld($world);
+		self::assertTrue($adapter->prepare(0, 0, false, false));
+		self::assertTrue($adapter->prepare(1, 0, false, false));
+		$world->failOnRelease = true;
+		try{
+			$adapter->releaseChunks();
+			self::fail('Expected the observer error');
+		}catch(\RuntimeException $e){
+			self::assertSame('Chunk observer failed', $e->getMessage());
+		}
+		self::assertSame([], $world->pins);
+	}
+
 	/** @return list<int> */
 	private static function states(callable $predicate) : array{
 		$result = [];
@@ -137,7 +154,9 @@ final class QuarkWorldAuditTest extends TestCase{
 		return $tileClass !== null && (
 			is_a($tileClass, ItemFrameTile::class, true) ||
 			is_a($tileClass, JukeboxTile::class, true) ||
-			is_a($tileClass, LecternTile::class, true)
+			is_a($tileClass, LecternTile::class, true) ||
+			is_a($tileClass, DecoratedPotTile::class, true) ||
+			is_a($tileClass, BrushableBlockTile::class, true)
 		);
 	}
 
@@ -147,6 +166,8 @@ final class QuarkWorldAuditTest extends TestCase{
 
 	private static function world(Chunk $chunk) : World{
 		$world = new class($chunk) extends World{
+			public array $pins = [];
+			public bool $failOnRelease = false;
 			public function __construct(private Chunk $chunk){}
 			public function getFolderName() : string{ return 'asyncworldedit-audit'; }
 			public function isLoaded() : bool{ return true; }
@@ -154,8 +175,15 @@ final class QuarkWorldAuditTest extends TestCase{
 			public function getMaxY() : int{ return 320; }
 			public function getChunk(int $chunkX, int $chunkZ) : Chunk{ return $this->chunk; }
 			public function isChunkLoaded(int $x, int $z) : bool{ return true; }
-			public function registerChunkLoader(ChunkLoader $loader, int $chunkX, int $chunkZ, bool $autoLoad = true) : void{}
-			public function unregisterChunkLoader(ChunkLoader $loader, int $chunkX, int $chunkZ) : void{}
+			public function registerChunkLoader(ChunkLoader $loader, int $chunkX, int $chunkZ, bool $autoLoad = true) : void{
+				$this->pins["$chunkX:$chunkZ:" . spl_object_id($loader)] = true;
+			}
+			public function unregisterChunkLoader(ChunkLoader $loader, int $chunkX, int $chunkZ) : void{
+				unset($this->pins["$chunkX:$chunkZ:" . spl_object_id($loader)]);
+				if($this->failOnRelease && $chunkX === 0){
+					throw new \RuntimeException('Chunk observer failed');
+				}
+			}
 		};
 		(new \ReflectionProperty(World::class, 'worldId'))->setValue($world, 1001);
 		return $world;
