@@ -37,6 +37,8 @@ Everything lives under `//we` (alias `//worldedit`); `//we` on its own lists wha
 
 Selections can be cuboids, ellipsoids or cylinders. Patterns support weights and `#existing`; masks support `#air`, `#solid`, `!`, `&`, `,` and parentheses. The global mask applies to the blocks being replaced, except for `move` and `stack`, where it selects which source blocks move.
 
+Curved selection outlines follow the selected blocks. Look targeting for `hpos1`, `hpos2` and brushes uses block collision shapes, so the ray can pass through the empty half of a slab.
+
 ## Behaviour and limits
 
 - Each player runs one operation at a time; operations in overlapping boxes are refused rather than interleaved. Undo and redo lock only the box they touch.
@@ -46,4 +48,5 @@ Selections can be cuboids, ellipsoids or cylinders. Patterns support weights and
 - `config.toml` `[chunks]` turns loading and generation off, caps the chunks one operation may hold (`max-chunks`, default 1024) and sets the per-tick and concurrent limits. With both off, operations over unloaded chunks are refused as in earlier versions.
 - Cancelling keeps applied changes undoable. History is held in memory, shared under one limit with the oldest steps evicted first, and ends on disconnect, world unload or restart.
 - Sponge `.schem` v2/v3 imports accept states Quark resolves exactly. Bedrock `.mcstructure` imports and exports up to the clipboard block limit; an `asyncworldedit_origin` tag keeps the clipboard pivot.
+- Quote schematic filenames that contain spaces. Load accepts a bare name when it matches a single `.schem` or `.mcstructure` in the schematics folder. Save adds `.mcstructure` to a bare name.
 - Unsupported data fails explicitly: inventories and other item-bearing tiles, pistons, secondary block layers (waterlogging), legacy `.schematic`, entities, biomes, Java block entities and rotating block entities.

@@ -158,7 +158,7 @@ final class QuarkWorld implements WorldAccess{
 		if(!$this->world->isLoaded()){
 			throw new \RuntimeException('World is no longer loaded');
 		}
-		$chunk = $this->world->getChunk($chunkX, $chunkZ) ?? throw new \RuntimeException("Chunk $chunkX,$chunkZ is not loaded; edits do not load or generate chunks");
+		$chunk = $this->world->getChunk($chunkX, $chunkZ) ?? throw new \RuntimeException("Chunk $chunkX,$chunkZ is unavailable during the edit");
 		if(!$chunk->isPopulated()){
 			throw new \RuntimeException("Chunk $chunkX,$chunkZ is not populated; wait for generation before editing it");
 		}

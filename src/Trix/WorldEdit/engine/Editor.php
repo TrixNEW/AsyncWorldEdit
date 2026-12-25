@@ -262,12 +262,12 @@ final class Editor{
 				++$job->chunksReady;
 			}
 		}
-		while($job->chunkCursor < $total){
+		while($job->chunkCursor < $total && hrtime(true) < $until){
 			$key = $plan->keys[$job->chunkCursor];
 			$x = ChunkPlan::x($key);
 			$z = ChunkPlan::z($key);
 			if(!$world->isReady($x, $z)){
-				if($this->chunksPending >= $settings->chunkConcurrency || $this->chunkStarts >= $settings->chunkStartsPerTick || hrtime(true) >= $until){
+				if($this->chunksPending >= $settings->chunkConcurrency || $this->chunkStarts >= $settings->chunkStartsPerTick){
 					break;
 				}
 				++$this->chunkStarts;
