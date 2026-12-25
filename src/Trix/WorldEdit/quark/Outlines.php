@@ -100,14 +100,15 @@ final class Outlines{
 
 	/** @return \Generator<int, array{float, float, float}, void, void> */
 	public static function points(Region $region) : \Generator{
-		$lo = [(float) $region->minX, (float) $region->minY, (float) $region->minZ];
-		$hi = [$region->maxX + 1.0, $region->maxY + 1.0, $region->maxZ + 1.0];
 		if($region->shape === 'cuboid'){
+			$lo = [(float) $region->minX, (float) $region->minY, (float) $region->minZ];
+			$hi = [$region->maxX + 1.0, $region->maxY + 1.0, $region->maxZ + 1.0];
 			for($axis = 0; $axis < 3; ++$axis){
 				$a = ($axis + 1) % 3;
 				$b = ($axis + 2) % 3;
+				$inset = $axis === 0 ? 0 : 1;
 				for($edge = 0; $edge < 4; ++$edge){
-					for($i = 0; $i < 6; ++$i){
+					for($i = $inset; $i < 6 - $inset; ++$i){
 						$point = $lo;
 						$point[$a] = ($edge & 1) === 0 ? $lo[$a] : $hi[$a];
 						$point[$b] = ($edge & 2) === 0 ? $lo[$b] : $hi[$b];

@@ -7,6 +7,7 @@ namespace Trix\WorldEdit\tests;
 use Trix\WorldEdit\Settings;
 use Trix\WorldEdit\engine\BlockValue;
 use Trix\WorldEdit\engine\ChangeSet;
+use Trix\WorldEdit\engine\ClipboardOperations;
 use Trix\WorldEdit\engine\Editor;
 use Trix\WorldEdit\engine\Job;
 use Trix\WorldEdit\engine\Operations;
@@ -28,6 +29,26 @@ final class EditorTest extends TestCase{
 	private function fill(Editor $editor, MemoryWorld $world, string $owner = 'a', ?Region $region = null, ?Mask $mask = null) : Job{
 		$region ??= new Region(-17, -1, -17, 16, 0, 16);
 		return $editor->submit($owner, $world, Operations::fill($world, $region, Pattern::parse('stone', static fn(string $name) : int => 1)), $region->volume(), $region, $mask);
+	}
+
+	public function testCurvedPastePreservesUnselectedCornersAndIncludesSelectedAir() : void{
+		$world = new MemoryWorld();
+		$editor = new Editor(new Settings());
+		$shape = new Region(-2, 0, -2, 2, 0, 2, 'cylinder');
+		$world->set(-2, 0, 0, BlockValue::of(1));
+		$world->set(8, 0, -2, BlockValue::of(2));
+		$world->set(10, 0, 0, BlockValue::of(2));
+		$steps = (static function() use ($world, $shape) : \Generator{
+			$clipboard = yield from ClipboardOperations::capture($world, $shape, [0, 0, 0], 25, cut: true);
+			yield from ClipboardOperations::paste($world, $clipboard, [10, 0, 0], sourceShape: $shape);
+		})();
+		$job = $editor->submit('move', $world, $steps, 75, $shape->union($shape->shift(10, 0, 0)));
+		self::settle($editor, $job);
+		self::assertSame('completed', $job->status->value);
+		self::assertSame(0, $world->stateAt(-2, 0, 0));
+		self::assertSame(1, $world->stateAt(8, 0, 0));
+		self::assertSame(2, $world->stateAt(8, 0, -2));
+		self::assertSame(0, $world->stateAt(10, 0, 0));
 	}
 
 	public function testFillAcrossNegativeChunkBoundariesAndHistoryRoundTrip() : void{

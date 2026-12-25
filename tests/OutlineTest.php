@@ -15,6 +15,7 @@ final class OutlineTest extends TestCase{
 			$points=iterator_to_array(Outlines::points($region));
 			self::assertNotEmpty($points);
 			self::assertLessThanOrEqual(72, count($points));
+			self::assertCount(count($points), array_unique(array_map(serialize(...), $points)));
 			foreach($points as [$x,$y,$z]){
 				self::assertGreaterThanOrEqual($region->minX,$x); self::assertLessThanOrEqual($region->maxX+1,$x);
 				self::assertGreaterThanOrEqual($region->minY,$y); self::assertLessThanOrEqual($region->maxY+1,$y);

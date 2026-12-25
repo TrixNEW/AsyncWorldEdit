@@ -59,9 +59,10 @@ final class MainTest extends TestCase{
 			public function isInWorld(int $x, int $y, int $z) : bool{ return true; }
 			public function isChunkLoaded(int $x, int $z) : bool{ return $x === 0 && $z === 0; }
 			public function getBlockAt(int $x, int $y, int $z, bool $cached = true, bool $addToCache = true) : Block{
-				$block = match($x){
-					1 => VanillaBlocks::OAK_SLAB(),
-					2 => VanillaBlocks::STONE(),
+				$block = match([$x, $y, $z]){
+					[1, 64, 0] => VanillaBlocks::OAK_SLAB(),
+					[2, 64, 0], [4, 65, 0] => VanillaBlocks::STONE(),
+					[3, 64, 0] => VanillaBlocks::OAK_FENCE(),
 					default => VanillaBlocks::AIR()
 				};
 				$block->position($this, $x, $y, $z);
@@ -98,9 +99,17 @@ final class MainTest extends TestCase{
 		self::assertTrue($click->isCancelled());
 		self::assertTrue($break->isCancelled());
 		self::assertSame(['Position 1: 2, 64, 0'], $player->messages);
+		$tools->onInteract(new PlayerInteractEvent($player, $wand, $block, null, Facing::WEST, PlayerInteractEvent::LEFT_CLICK_BLOCK));
+		$tools->onBreak(new BlockBreakEvent($player, $block, $wand, true));
+		self::assertSame(['Position 1: 2, 64, 0', 'Position 1: 2, 64, 0'], $player->messages);
 		self::assertSame(2, Tools::target($player, 5)?->getFloorX());
+		self::assertNull(Tools::target($player, 1));
 		$player->eyeY = 64.25;
 		self::assertSame(1, Tools::target($player, 5)?->getFloorX());
+		$player->eyeY = 65.25;
+		$fence = Tools::target($player, 5);
+		self::assertSame(3, $fence?->getFloorX());
+		self::assertSame(64, $fence->getFloorY());
 	}
 
 	public function testEditorTaskRunsOnlyWhileJobsExist() : void{

@@ -42,13 +42,24 @@ final class Tools implements Listener{
 		$end = $eye->addVector($player->getDirectionVector()->multiply($range));
 		foreach(VoxelRayTrace::betweenPoints($eye, $end) as $position){
 			$x = $position->getFloorX();
+			$y = $position->getFloorY();
 			$z = $position->getFloorZ();
 			if(!$world->isChunkLoaded($x >> Chunk::COORD_BIT_SIZE, $z >> Chunk::COORD_BIT_SIZE)){
 				break;
 			}
-			$block = $world->getBlockAt($x, $position->getFloorY(), $z, addToCache: false);
-			if($block->calculateIntercept($eye, $end) !== null){
-				return $position;
+			$target = null;
+			$nearest = INF;
+			// Fences and some crops extend into the voxel above or below their position.
+			for($blockY = $y - 1; $blockY <= $y + 1; ++$blockY){
+				$block = $world->getBlockAt($x, $blockY, $z, addToCache: false);
+				$hit = $block->calculateIntercept($eye, $end)?->hitVector;
+				if($hit !== null && $hit->y >= $y && $hit->y <= $y + 1 && ($distance = $hit->distanceSquared($eye)) < $nearest){
+					$nearest = $distance;
+					$target = $block->getPosition();
+				}
+			}
+			if($target !== null){
+				return $target;
 			}
 		}
 		return null;
@@ -69,7 +80,7 @@ final class Tools implements Listener{
 	public function onBreak(BlockBreakEvent $event) : void{
 		if(self::isWand($event->getItem()) && $event->getPlayer()->hasPermission('asyncworldedit.selection')){
 			$event->cancel();
-			$this->select($event->getPlayer(), 1, $event->getBlock()->getPosition());
+			$this->select($event->getPlayer(), 1, $event->getBlock()->getPosition(), skipUnchanged: true);
 		}
 	}
 
@@ -101,9 +112,9 @@ final class Tools implements Listener{
 		return $session !== null && $session->brushItem === $item->getTypeId() && $player->hasPermission('asyncworldedit.brush');
 	}
 
-	private function select(Player $player, int $corner, Vector3 $position) : void{
+	private function select(Player $player, int $corner, Vector3 $position, bool $skipUnchanged = false) : void{
 		try{
-			$this->plugin->edits()->select($player, $corner, $position, skipUnchanged: true);
+			$this->plugin->edits()->select($player, $corner, $position, $skipUnchanged);
 		}catch(\InvalidArgumentException $e){
 			$player->sendMessage('AsyncWorldEdit: ' . $e->getMessage());
 		}

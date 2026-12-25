@@ -180,8 +180,9 @@ final class Edits{
 		$hold = fn(Clipboard $clipboard) => $this->sessions->hold($session, $clipboard);
 		$steps = (static function() use ($world, $region, $limit, $amount, $dx, $dy, $dz, $stack, $skipAir, $air, $mask, $hold) : \Generator{
 			$clipboard = yield from ClipboardOperations::capture($world, $region, [0, 0, 0], $limit, !$stack, $air, $mask, $hold);
+			$shape = $region->shape === 'cuboid' ? null : $region;
 			for($i = $stack ? 1 : $amount; $i <= $amount; ++$i){
-				yield from ClipboardOperations::paste($world, $clipboard, [$dx * $i, $dy * $i, $dz * $i], $skipAir, $air, source: $mask);
+				yield from ClipboardOperations::paste($world, $clipboard, [$dx * $i, $dy * $i, $dz * $i], $skipAir, $air, source: $mask, sourceShape: $shape);
 			}
 		})();
 		$this->submit($player, $world, $steps, $region->volume() * ($stack ? $amount + 1 : 3), $bounds, then: fn(Job $job) => $this->sessions->release($session));

@@ -68,17 +68,17 @@ final class ClipboardOperations{
 
 	/**
 	 * Pastes relative to $pivot. $source skips clipboard blocks that do not match it, so a masked move or stack
-	 * places exactly the blocks its cut removed.
+	 * only pastes matching states. $sourceShape restricts the paste to the selection in pivot-relative coordinates.
 	 *
 	 * @param array{int, int, int} $pivot
 	 * @param (\Closure(int, int, bool, bool, bool) : int)|null $transformState
 	 * @return Steps
 	 */
-	public static function paste(WorldAccess $world, Clipboard $clipboard, array $pivot, bool $skipAir = false, int $air = 0, ?\Closure $transformState = null, ?Mask $source = null) : \Generator{
+	public static function paste(WorldAccess $world, Clipboard $clipboard, array $pivot, bool $skipAir = false, int $air = 0, ?\Closure $transformState = null, ?Mask $source = null, ?Region $sourceShape = null) : \Generator{
 		$clipboard->bounds($pivot);
 		[$px, $py, $pz] = $pivot;
 		foreach($clipboard->blocks($transformState) as [$dx, $dy, $dz, $value]){
-			if(($skipAir && $value->state === $air) || ($source !== null && !$source->matches($value->state))){
+			if(($skipAir && $value->state === $air) || ($source !== null && !$source->matches($value->state)) || ($sourceShape !== null && !$sourceShape->contains($dx, $dy, $dz))){
 				yield null;
 				continue;
 			}
