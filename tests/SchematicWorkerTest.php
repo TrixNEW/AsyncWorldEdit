@@ -70,7 +70,7 @@ final class SchematicWorkerTest extends TestCase{
 			$service->save("roundtrip.schem", $data)->observe(function() use (&$events, $service) : void{
 				$events[] = ["save", null];
 				// The slot is free again by the time the save settles.
-				self::record($service->load("roundtrip.schem"), $events, "load");
+				self::record($service->load("roundtrip"), $events, "load");
 			});
 			try{
 				$service->load("roundtrip.schem");

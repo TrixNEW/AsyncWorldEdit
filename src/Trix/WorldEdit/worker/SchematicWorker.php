@@ -89,21 +89,21 @@ final class SchematicWorker extends Thread{
 					throw new RuntimeException('Invalid schematic worker request');
 				}
 				$id = $request["id"];
-				SchematicFileStore::validateName($request['name']);
 				if($this->cancelled($id)){
 					throw new RuntimeException("Schematic request was cancelled");
 				}
 				$store ??= new SchematicFileStore($this->directory);
 				$name = $request["name"];
-				$format = pathinfo($name, PATHINFO_EXTENSION);
 				if($request["operation"] === "load"){
-					$data = $codec->decode($store->read($name), $format);
+					$name = $store->loadName($name);
+					$data = $codec->decode($store->read($name), pathinfo($name, PATHINFO_EXTENSION));
 				}else{
+					SchematicFileStore::validateName($name);
 					$data = $request["data"] ?? null;
 					if(!$data instanceof SchematicData){
 						throw new RuntimeException("Missing schematic save data");
 					}
-					$bytes = $codec->encode($data, $format);
+					$bytes = $codec->encode($data, pathinfo($name, PATHINFO_EXTENSION));
 					$store->save($name, $bytes, fn() : bool => $this->cancelled($id), function(Closure $publish) : void{
 						// Cancellation and the final rename share the request lock.
 						$this->synchronized($publish);

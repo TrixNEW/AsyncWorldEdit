@@ -121,7 +121,7 @@ final class SchematicTest extends TestCase{
 			$store->save("test.schem", "first");
 			$store->save("test.schem", "second");
 			self::assertSame("second", $store->read("test.schem"));
-			foreach(["../test.schem", "..\\test.schem", "/test.schem", "C:test.schem", "test.schem:stream", "CON.schem", "test.schem\0", "test.php"] as $name){
+			foreach(["../test.schem", "..\\test.schem", "/test.schem", "C:test.schem", "test.schem:stream", "CON.schem", "CON .castle.schem", "test.schem\0", "test.php"] as $name){
 				try{
 					$store->save($name, "bad");
 					self::fail("Accepted unsafe filename");
@@ -152,6 +152,26 @@ final class SchematicTest extends TestCase{
 		}finally{
 			foreach(glob($directory . DIRECTORY_SEPARATOR . "*") as $path){
 				unlink($path);
+			}
+			rmdir($directory);
+		}
+	}
+
+	public function testLoadResolvesBareNamesAndAcceptsQuotedFilenameContents() : void{
+		$directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'awe-' . bin2hex(random_bytes(8));
+		$store = new SchematicFileStore($directory);
+		try{
+			$store->save('Castle Spawn.schem', 'sponge');
+			self::assertSame('Castle Spawn.schem', $store->loadName('Castle Spawn'));
+			$store->save('Keep.MCSTRUCTURE', 'bedrock');
+			self::assertSame('bedrock', $store->read($store->loadName('Keep.MCSTRUCTURE')));
+			$store->save('Castle Spawn.mcstructure', 'bedrock');
+			self::assertSame('bedrock', $store->read($store->loadName('Castle Spawn.mcstructure')));
+			$this->expectExceptionMessage('Include the file extension');
+			$store->loadName('Castle Spawn');
+		}finally{
+			foreach(glob($directory . DIRECTORY_SEPARATOR . '*') ?: [] as $file){
+				unlink($file);
 			}
 			rmdir($directory);
 		}

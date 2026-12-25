@@ -108,7 +108,7 @@ final class SchematicService{
 			throw new RuntimeException('Schematic service is shut down');
 		}
 		$this->tick();
-		SchematicFileStore::validateName($name);
+		SchematicFileStore::validateName($name, allowBare: $operation === 'load');
 		$file = $operation === 'save' ? strtolower($name) : null;
 		$index = null;
 		foreach($this->workers as $workerIndex => $slot){

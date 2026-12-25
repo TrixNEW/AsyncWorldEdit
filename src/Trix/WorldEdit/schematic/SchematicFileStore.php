@@ -105,10 +105,32 @@ final class SchematicFileStore{
 		}
 	}
 
-	public static function validateName(string $name) : void{
-		if(!preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}\.(?:schem|mcstructure|schematic)\z/D', $name) || str_contains($name, "..") || preg_match('/\A(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i', $name)){
-			throw new InvalidArgumentException("Use a simple schematic filename with a supported extension");
+	public static function validateName(string $name, bool $allowBare = false) : void{
+		if($allowBare && !str_contains($name, '.')){
+			$name .= '.schem';
 		}
+		if(!preg_match('/\A[a-z0-9][a-z0-9._ -]{0,127}(?<! )\.(?:schem|mcstructure|schematic)\z/i', $name) || str_contains($name, '..') || preg_match('/\A(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]) *(?:\.|$)/i', $name)){
+			throw new InvalidArgumentException('Use a filename such as castle.schem or "Castle Spawn.mcstructure" from the schematics folder');
+		}
+	}
+
+	public function loadName(string $name) : string{
+		self::validateName($name, allowBare: true);
+		if(str_contains($name, '.')){
+			return $name;
+		}
+		$matches = [];
+		foreach(['schem', 'mcstructure'] as $extension){
+			$file = "$name.$extension";
+			if(is_file($this->path($file))){
+				$matches[] = $file;
+			}
+		}
+		return match(count($matches)){
+			1 => $matches[0],
+			0 => throw new RuntimeException('Schematic does not exist'),
+			default => throw new InvalidArgumentException('More than one schematic has that name. Include the file extension.')
+		};
 	}
 
 	private function path(string $name) : string{

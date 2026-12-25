@@ -9,6 +9,7 @@ use Trix\WorldEdit\engine\Job;
 use Trix\WorldEdit\engine\JobStatus;
 use Trix\WorldEdit\schematic\NbtCodec;
 use Trix\WorldEdit\schematic\SchematicData;
+use Trix\WorldEdit\schematic\SchematicFileStore;
 use Trix\WorldEdit\worker\SchematicService;
 use pocketmine\nbt\TreeRoot;
 use pocketmine\nbt\tag\CompoundTag;
@@ -39,9 +40,13 @@ final class Schematics{
 	public function save(Player $player, string $name) : void{
 		$session = $this->idleSession($player);
 		$clipboard = $session->clipboard ?? throw new \RuntimeException('Your clipboard is empty');
+		if(!str_contains($name, '.')){
+			$name .= '.mcstructure';
+		}
 		if(strtolower(pathinfo($name, PATHINFO_EXTENSION)) !== 'mcstructure'){
 			throw new \InvalidArgumentException('Export uses .mcstructure to preserve exact Bedrock states');
 		}
+		SchematicFileStore::validateName($name);
 		$states = $this->edits->states;
 		$steps = (static function() use ($clipboard, $states) : \Generator{
 			[[$minX, $minY, $minZ], [$maxX, $maxY, $maxZ]] = $clipboard->relativeBounds();
