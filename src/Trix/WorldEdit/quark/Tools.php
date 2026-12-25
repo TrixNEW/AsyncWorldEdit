@@ -17,6 +17,8 @@ use quark\item\Item;
 use quark\item\VanillaItems;
 use quark\player\Player;
 use quark\math\Vector3;
+use quark\math\VoxelRayTrace;
+use quark\world\format\Chunk;
 
 final class Tools implements Listener{
 	private const WAND_TAG = 'asyncworldedit:wand';
@@ -32,6 +34,24 @@ final class Tools implements Listener{
 	public static function isWand(Item $item) : bool{
 		$tag = $item->getNamedTag()->getTag(self::WAND_TAG);
 		return $tag instanceof ByteTag && $tag->getValue() === 1;
+	}
+
+	public static function target(Player $player, int $range) : ?Vector3{
+		$world = $player->getWorld();
+		$eye = $player->getEyePos();
+		$end = $eye->addVector($player->getDirectionVector()->multiply($range));
+		foreach(VoxelRayTrace::betweenPoints($eye, $end) as $position){
+			$x = $position->getFloorX();
+			$z = $position->getFloorZ();
+			if(!$world->isChunkLoaded($x >> Chunk::COORD_BIT_SIZE, $z >> Chunk::COORD_BIT_SIZE)){
+				break;
+			}
+			$block = $world->getBlockAt($x, $position->getFloorY(), $z, addToCache: false);
+			if($block->calculateIntercept($eye, $end) !== null){
+				return $position;
+			}
+		}
+		return null;
 	}
 
 	public function onInteract(PlayerInteractEvent $event) : void{
@@ -83,7 +103,7 @@ final class Tools implements Listener{
 
 	private function select(Player $player, int $corner, Vector3 $position) : void{
 		try{
-			$this->plugin->edits()->select($player, $corner, $position);
+			$this->plugin->edits()->select($player, $corner, $position, skipUnchanged: true);
 		}catch(\InvalidArgumentException $e){
 			$player->sendMessage('AsyncWorldEdit: ' . $e->getMessage());
 		}

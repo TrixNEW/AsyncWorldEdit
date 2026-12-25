@@ -20,7 +20,7 @@ final class SelectionCommands{
 		$commands->add('wand', 'selection', 'Get a selection wand', $this->wand(...));
 		foreach([1, 2] as $corner){
 			$commands->add("pos$corner", 'selection', "Set selection position $corner", fn(Player $player, ?RelativePosition $position = null) => $this->edits->select($player, $corner, $position?->resolve($player->getPosition()) ?? $player->getPosition()), [new PositionArgument('position', true)]);
-			$commands->add("hpos$corner", 'selection', "Set position $corner to the block you look at", fn(Player $player) => $this->edits->select($player, $corner, $player->getTargetBlock(128)?->getPosition() ?? throw new \RuntimeException('No block within 128 blocks')));
+			$commands->add("hpos$corner", 'selection', "Set position $corner to the block you look at", fn(Player $player) => $this->edits->select($player, $corner, Tools::target($player, 128) ?? throw new \RuntimeException('No block within 128 blocks')));
 		}
 		$commands->add('sel', 'selection', 'Choose a selection shape, or clear the selection', $this->shape(...), [new EnumArgument('shape', ['cuboid', 'ellipsoid', 'cylinder', 'clear'], true)]);
 		$commands->add('outline', 'selection', 'Toggle selection outlines', $this->outline(...));

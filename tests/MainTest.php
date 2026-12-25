@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Trix\WorldEdit\tests;
 
 use Trix\WorldEdit\Main;
+use Trix\WorldEdit\Edits;
 use Trix\WorldEdit\Sessions;
 use Trix\WorldEdit\Settings;
 use Trix\WorldEdit\engine\BlockValue;
 use Trix\WorldEdit\engine\Editor;
 use Trix\WorldEdit\geometry\Region;
+use Trix\WorldEdit\quark\BlockStates;
 use Trix\WorldEdit\quark\Outlines;
 use Trix\WorldEdit\quark\QuarkWorld;
 use Trix\WorldEdit\quark\Tools;
@@ -18,6 +20,13 @@ use ReflectionClass;
 use ReflectionMethod;
 use ReflectionProperty;
 use quark\player\Player;
+use quark\block\Block;
+use quark\block\VanillaBlocks;
+use quark\event\block\BlockBreakEvent;
+use quark\event\player\PlayerInteractEvent;
+use quark\lang\Translatable;
+use quark\math\Facing;
+use quark\math\Vector3;
 use quark\plugin\PluginBase;
 use quark\scheduler\TaskScheduler;
 use quark\world\World;
@@ -41,6 +50,57 @@ final class MainTest extends TestCase{
 		$item->getNamedTag()->setString('asyncworldedit:wand', 'unexpected');
 		self::assertFalse(Tools::isWand($item));
 		self::assertTrue(Tools::isWand(Tools::wand()));
+	}
+
+	public function testWandCancelsBothEventsAndTargetingUsesTheSlabShape() : void{
+		$world = new class extends World{
+			public function __construct(){}
+			public function getFolderName() : string{ return 'wand-test'; }
+			public function isInWorld(int $x, int $y, int $z) : bool{ return true; }
+			public function isChunkLoaded(int $x, int $z) : bool{ return $x === 0 && $z === 0; }
+			public function getBlockAt(int $x, int $y, int $z, bool $cached = true, bool $addToCache = true) : Block{
+				$block = match($x){
+					1 => VanillaBlocks::OAK_SLAB(),
+					2 => VanillaBlocks::STONE(),
+					default => VanillaBlocks::AIR()
+				};
+				$block->position($this, $x, $y, $z);
+				return $block;
+			}
+		};
+		(new ReflectionProperty(World::class, 'worldId'))->setValue($world, 1201);
+		$player = new class($world) extends Player{
+			public array $messages = [];
+			public float $eyeY = 64.75;
+			private UuidInterface $testUuid;
+			public function __construct(private World $testWorld){ $this->testUuid = Uuid::uuid4(); }
+			public function __destruct(){}
+			public function getUniqueId() : UuidInterface{ return $this->testUuid; }
+			public function getWorld() : World{ return $this->testWorld; }
+			public function isConnected() : bool{ return true; }
+			public function hasPermission(\quark\permission\Permission|string $name) : bool{ return true; }
+			public function sendMessage(Translatable|string $message) : void{ $this->messages[] = $message; }
+			public function getEyePos() : Vector3{ return new Vector3(0.5, $this->eyeY, 0.5); }
+			public function getDirectionVector() : Vector3{ return new Vector3(1, 0, 0); }
+		};
+		$sessions = new Sessions(1048576);
+		$settings = new Settings();
+		$outlines = new Outlines(new TaskScheduler('Wand test'), $sessions);
+		$plugin = (new ReflectionClass(Main::class))->newInstanceWithoutConstructor();
+		(new ReflectionProperty(Main::class, 'edits'))->setValue($plugin, new Edits(new Editor($settings), $sessions, new BlockStates(), $outlines));
+		$tools = new Tools($plugin);
+		$wand = Tools::wand();
+		$block = $world->getBlockAt(2, 64, 0);
+		$click = new PlayerInteractEvent($player, $wand, $block, null, Facing::WEST, PlayerInteractEvent::LEFT_CLICK_BLOCK);
+		$break = new BlockBreakEvent($player, $block, $wand, true);
+		$tools->onInteract($click);
+		$tools->onBreak($break);
+		self::assertTrue($click->isCancelled());
+		self::assertTrue($break->isCancelled());
+		self::assertSame(['Position 1: 2, 64, 0'], $player->messages);
+		self::assertSame(2, Tools::target($player, 5)?->getFloorX());
+		$player->eyeY = 64.25;
+		self::assertSame(1, Tools::target($player, 5)?->getFloorX());
 	}
 
 	public function testEditorTaskRunsOnlyWhileJobsExist() : void{

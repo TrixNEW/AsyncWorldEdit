@@ -19,6 +19,7 @@ use Trix\WorldEdit\pattern\Pattern;
 use Trix\WorldEdit\quark\BlockStates;
 use Trix\WorldEdit\quark\Outlines;
 use Trix\WorldEdit\quark\QuarkWorld;
+use Trix\WorldEdit\quark\Tools;
 use quark\math\Vector3;
 use quark\player\Player;
 
@@ -51,8 +52,8 @@ final class Edits{
 		}
 	}
 
-	public function select(Player $player, int $corner, Vector3 $position) : void{
-		$point = [$position->getFloorX(), $position->getFloorY(), $position->getFloorZ()];
+	public function select(Player $player, int $corner, Vector3 $position, bool $skipUnchanged = false) : void{
+		$point = self::point($position);
 		if(!$player->getWorld()->isInWorld(...$point)){
 			throw new \InvalidArgumentException('Selection is outside the world');
 		}
@@ -61,6 +62,9 @@ final class Edits{
 		if($session->worldId !== $worldId){
 			$session->clearSelection();
 			$session->worldId = $worldId;
+		}
+		if($skipUnchanged && $point === ($corner === 1 ? $session->first : $session->second)){
+			return;
 		}
 		if($corner === 1){
 			$session->first = $point;
@@ -213,7 +217,7 @@ final class Edits{
 			return;
 		}
 		$session->brushTick = $tick;
-		$target = $player->getTargetBlock($session->brushRange)?->getPosition() ?? throw new \RuntimeException('No block within brush range');
+		$target = Tools::target($player, $session->brushRange) ?? throw new \RuntimeException('No block within brush range');
 		[$x, $y, $z] = self::point($target);
 		if($session->brush === 'clipboard'){
 			if(!$player->hasPermission('asyncworldedit.clipboard')){

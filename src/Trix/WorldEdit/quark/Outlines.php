@@ -118,21 +118,43 @@ final class Outlines{
 			}
 			return;
 		}
-		for($ring = 0; $ring < 3; ++$ring){
-			for($i = 0; $i < 24; ++$i){
-				$angle = $i * M_PI / 12;
-				$point = [($lo[0] + $hi[0]) / 2, ($lo[1] + $hi[1]) / 2, ($lo[2] + $hi[2]) / 2];
-				if($region->shape === 'cylinder'){
-					$point[0] += cos($angle) * ($hi[0] - $lo[0]) / 2;
-					$point[2] += sin($angle) * ($hi[2] - $lo[2]) / 2;
-					$point[1] = $lo[1] + ($hi[1] - $lo[1]) * $ring / 2;
-				}else{
-					$a = ($ring + 1) % 3;
-					$b = ($ring + 2) % 3;
-					$point[$a] += cos($angle) * ($hi[$a] - $lo[$a]) / 2;
-					$point[$b] += sin($angle) * ($hi[$b] - $lo[$b]) / 2;
+		$min = [$region->minX, $region->minY, $region->minZ];
+		$size = $region->size();
+		$cylinder = $region->shape === 'cylinder';
+		$rings = $cylinder ? min(3, $size[1]) : 3;
+		for($ring = 0; $ring < $rings; ++$ring){
+			$fixed = $cylinder ? 1 : $ring;
+			$slice = $min[$fixed] + intdiv(($size[$fixed] - 1) * ($cylinder ? $ring : 1), $cylinder ? max(1, $rings - 1) : 2);
+			foreach([($fixed + 1) % 3, ($fixed + 2) % 3] as $normal){
+				$across = 3 - $fixed - $normal;
+				$middle = intdiv($size[$normal] - 1, 2);
+				$samples = min(6, $size[$across]);
+				for($i = 0; $i < $samples; ++$i){
+					$voxel = $min;
+					$voxel[$fixed] = $slice;
+					$voxel[$across] += intdiv((2 * $i + 1) * $size[$across], 2 * $samples);
+					$voxel[$normal] += $middle;
+					if(!$region->contains(...$voxel)){
+						continue;
+					}
+					foreach([-1, 1] as $side){
+						$inside = 0;
+						$outside = ($side === -1 ? $middle : $size[$normal] - 1 - $middle) + 1;
+						// Each line through the center has one contiguous run of selected blocks.
+						while($outside - $inside > 1){
+							$distance = intdiv($inside + $outside, 2);
+							$voxel[$normal] = $min[$normal] + $middle + $distance * $side;
+							if($region->contains(...$voxel)){
+								$inside = $distance;
+							}else{
+								$outside = $distance;
+							}
+						}
+						$point = [$voxel[0] + 0.5, $voxel[1] + 0.5, $voxel[2] + 0.5];
+						$point[$normal] = (float) ($min[$normal] + $middle + $inside * $side + ($side === 1 ? 1 : 0));
+						yield $point;
+					}
 				}
-				yield $point;
 			}
 		}
 	}

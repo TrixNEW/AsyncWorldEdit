@@ -13,11 +13,26 @@ final class OutlineTest extends TestCase{
 		foreach(['cuboid','ellipsoid','cylinder'] as $shape){
 			$region=new Region(-10000,-64,-10000,10000,319,10000,$shape);
 			$points=iterator_to_array(Outlines::points($region));
-			self::assertCount(72,$points);
+			self::assertNotEmpty($points);
+			self::assertLessThanOrEqual(72, count($points));
 			foreach($points as [$x,$y,$z]){
 				self::assertGreaterThanOrEqual($region->minX,$x); self::assertLessThanOrEqual($region->maxX+1,$x);
 				self::assertGreaterThanOrEqual($region->minY,$y); self::assertLessThanOrEqual($region->maxY+1,$y);
 				self::assertGreaterThanOrEqual($region->minZ,$z); self::assertLessThanOrEqual($region->maxZ+1,$z);
+			}
+		}
+	}
+
+	public function testCurvedOutlinesMarkExposedVoxelFaces() : void{
+		foreach(['ellipsoid', 'cylinder'] as $shape){
+			$region = new Region(-8, -1, -3, 8, 4, 4, $shape);
+			foreach(Outlines::points($region) as $point){
+				$face = array_keys(array_filter($point, static fn(float $component) : bool => floor($component) === $component));
+				self::assertCount(1, $face);
+				$positive = array_map(static fn(float $component) : int => (int) floor($component), $point);
+				$negative = $positive;
+				--$negative[$face[0]];
+				self::assertNotSame($region->contains(...$positive), $region->contains(...$negative));
 			}
 		}
 	}
