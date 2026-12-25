@@ -51,7 +51,7 @@ final class ClipboardOperations{
 			}
 			yield null;
 		}
-		$clipboard = new Clipboard($width, $region->maxY - $region->minY + 1, $length, $states, $tiles, [$region->minX, $region->minY, $region->minZ], $pivot, $maxBlocks);
+		$clipboard = new Clipboard($width, $region->maxY - $region->minY + 1, $length, $states, $tiles, [$region->minX, $region->minY, $region->minZ], $pivot, $maxBlocks, $region->shape);
 		unset($states, $tiles);
 		if($prepared !== null){
 			$prepared($clipboard);
@@ -68,24 +68,30 @@ final class ClipboardOperations{
 
 	/**
 	 * Pastes relative to $pivot. $source skips clipboard blocks that do not match it, so a masked move or stack
-	 * only pastes matching states. $sourceShape restricts the paste to the selection in pivot-relative coordinates.
+	 * only pastes matching states.
 	 *
 	 * @param array{int, int, int} $pivot
 	 * @param (\Closure(int, int, bool, bool, bool) : int)|null $transformState
 	 * @return Steps
 	 */
-	public static function paste(WorldAccess $world, Clipboard $clipboard, array $pivot, bool $skipAir = false, int $air = 0, ?\Closure $transformState = null, ?Mask $source = null, ?Region $sourceShape = null) : \Generator{
-		$clipboard->bounds($pivot);
+	public static function paste(WorldAccess $world, Clipboard $clipboard, array $pivot, bool $skipAir = false, int $air = 0, ?\Closure $transformState = null, ?Mask $source = null) : \Generator{
+		$bounds = $clipboard->bounds($pivot);
+		$curved = $bounds->shape !== 'cuboid';
 		[$px, $py, $pz] = $pivot;
 		foreach($clipboard->blocks($transformState) as [$dx, $dy, $dz, $value]){
-			if(($skipAir && $value->state === $air) || ($source !== null && !$source->matches($value->state)) || ($sourceShape !== null && !$sourceShape->contains($dx, $dy, $dz))){
+			if(($skipAir && $value->state === $air) || ($source !== null && !$source->matches($value->state))){
 				yield null;
 				continue;
 			}
 			$x = $px + $dx;
+			$y = $py + $dy;
 			$z = $pz + $dz;
+			if($curved && !$bounds->contains($x, $y, $z)){
+				yield null;
+				continue;
+			}
 			$world->acquire($x >> 4, $z >> 4);
-			yield [$x, $py + $dy, $z, $value, $world->read($x, $py + $dy, $z)];
+			yield [$x, $y, $z, $value, $world->read($x, $y, $z)];
 		}
 	}
 }

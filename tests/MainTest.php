@@ -102,6 +102,12 @@ final class MainTest extends TestCase{
 		$tools->onInteract(new PlayerInteractEvent($player, $wand, $block, null, Facing::WEST, PlayerInteractEvent::LEFT_CLICK_BLOCK));
 		$tools->onBreak(new BlockBreakEvent($player, $block, $wand, true));
 		self::assertSame(['Position 1: 2, 64, 0', 'Position 1: 2, 64, 0'], $player->messages);
+		try{
+			$plugin->edits()->select($player, 1, new Vector3(30000001, 64, 0));
+			self::fail('Accepted a position outside the supported selection bounds');
+		}catch(\InvalidArgumentException){
+			self::assertSame([2, 64, 0], $sessions->get($player)->first);
+		}
 		self::assertSame(2, Tools::target($player, 5)?->getFloorX());
 		self::assertNull(Tools::target($player, 1));
 		$player->eyeY = 64.25;

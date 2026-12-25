@@ -40,7 +40,7 @@ final class EditorTest extends TestCase{
 		$world->set(10, 0, 0, BlockValue::of(2));
 		$steps = (static function() use ($world, $shape) : \Generator{
 			$clipboard = yield from ClipboardOperations::capture($world, $shape, [0, 0, 0], 25, cut: true);
-			yield from ClipboardOperations::paste($world, $clipboard, [10, 0, 0], sourceShape: $shape);
+			yield from ClipboardOperations::paste($world, $clipboard, [10, 0, 0]);
 		})();
 		$job = $editor->submit('move', $world, $steps, 75, $shape->union($shape->shift(10, 0, 0)));
 		self::settle($editor, $job);
@@ -49,6 +49,25 @@ final class EditorTest extends TestCase{
 		self::assertSame(1, $world->stateAt(8, 0, 0));
 		self::assertSame(2, $world->stateAt(8, 0, -2));
 		self::assertSame(0, $world->stateAt(10, 0, 0));
+	}
+
+	public function testCopiedEllipsoidKeepsItsShapeAfterRotation() : void{
+		$world = new MemoryWorld();
+		$editor = new Editor(new Settings());
+		$shape = new Region(-2, -1, -3, 2, 1, 3, 'ellipsoid');
+		$world->set(0, 0, -3, BlockValue::of(1));
+		$world->set(7, -1, -2, BlockValue::of(2));
+		$world->set(10, 0, 0, BlockValue::of(2));
+		$copy = $editor->submit('a', $world, ClipboardOperations::capture($world, $shape, [0, 0, 0], $shape->volume()), $shape->volume(), $shape);
+		self::settle($editor, $copy);
+		$clipboard = $copy->result->rotate(90);
+		$pivot = [10, 0, 0];
+		$paste = $editor->submit('a', $world, ClipboardOperations::paste($world, $clipboard, $pivot), $clipboard->volume(), $clipboard->bounds($pivot));
+		self::settle($editor, $paste);
+		self::assertSame('completed', $paste->status->value);
+		self::assertSame(1, $world->stateAt(13, 0, 0));
+		self::assertSame(2, $world->stateAt(7, -1, -2));
+		self::assertSame(0, $world->stateAt(...$pivot));
 	}
 
 	public function testFillAcrossNegativeChunkBoundariesAndHistoryRoundTrip() : void{

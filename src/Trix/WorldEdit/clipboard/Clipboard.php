@@ -30,7 +30,8 @@ final class Clipboard{
 		public readonly array $tiles = [],
 		public readonly array $min = [0, 0, 0],
 		public readonly array $origin = [0, 0, 0],
-		int $maxBlocks = 500000
+		int $maxBlocks = 500000,
+		private readonly string $shape = 'cuboid'
 	){
 		if($maxBlocks < 1 || $width < 1 || $height < 1 || $length < 1 || $width > $maxBlocks || $height > intdiv($maxBlocks, $width) || $length > intdiv($maxBlocks, $width * $height)){
 			throw new InvalidArgumentException('Clipboard dimensions exceed the block limit');
@@ -138,7 +139,7 @@ final class Clipboard{
 	public function bounds(array $pivot) : Region{
 		self::validatePoint($pivot);
 		[$min, $max] = $this->relativeBounds();
-		return new Region($min[0] + $pivot[0], $min[1] + $pivot[1], $min[2] + $pivot[2], $max[0] + $pivot[0], $max[1] + $pivot[1], $max[2] + $pivot[2]);
+		return new Region($min[0] + $pivot[0], $min[1] + $pivot[1], $min[2] + $pivot[2], $max[0] + $pivot[0], $max[1] + $pivot[1], $max[2] + $pivot[2], $this->shape);
 	}
 
 	/** @return array{array{int, int, int}, array{int, int, int}} transformed minimum and maximum relative to the pivot */
