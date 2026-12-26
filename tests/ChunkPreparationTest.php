@@ -108,6 +108,25 @@ final class ChunkPreparationTest extends TestCase{
 		$this->assertUntouched($world);
 	}
 
+	public function testCancellingReadyJobDoesNotStartItsGenerator() : void{
+		$world = new MemoryWorld();
+		$world->onPrepare = static function() : void{ usleep(20000); };
+		$editor = new Editor(new Settings(budgetMicros: 10000));
+		$started = false;
+		$steps = (static function() use (&$started) : \Generator{
+			$started = true;
+			yield null;
+		})();
+		$job = $editor->submit('a', $world, $steps, 1, self::strip(1));
+		$editor->tick();
+		self::assertTrue($job->prepared);
+		$job->cancel();
+		$editor->tick();
+		self::assertFalse($started);
+		self::assertSame('cancelled', $job->status->value);
+		$this->assertUntouched($world);
+	}
+
 	public function testGenerationConcurrencyAndStartsAreBounded() : void{
 		$world = new MemoryWorld();
 		self::mark($world, 'missing', 20);
@@ -133,6 +152,27 @@ final class ChunkPreparationTest extends TestCase{
 		self::assertSame('completed', $first->status->value, (string) $first->error);
 		self::assertSame('completed', $second->status->value, (string) $second->error);
 		self::assertSame(3, $world->peakGenerating);
+	}
+
+	public function testGenerationTimeoutStartsWhenAChunkRequestIsPending() : void{
+		$world = new MemoryWorld();
+		self::mark($world, 'missing', 2);
+		$world->generationPolls = 50;
+		$editor = new Editor(new Settings(budgetMicros: 10000, chunkConcurrency: 1, chunkTimeoutSeconds: 1));
+		$first = $this->fill($editor, $world, self::strip(1));
+		$second = $this->fill($editor, $world, self::strip(1, 1), 'b');
+		$editor->tick();
+		self::assertSame(1, $first->pendingChunks());
+		self::assertSame(0, $second->pendingChunks());
+		$second->progressAt = hrtime(true) - 2_000_000_000;
+		$editor->tick();
+		self::assertFalse($second->isFinished());
+		$first->progressAt = hrtime(true) - 2_000_000_000;
+		EditorTest::settle($editor, $first);
+		self::assertSame('failed', $first->status->value);
+		self::assertStringContainsString('Timed out waiting for chunks', $first->error ?? '');
+		EditorTest::settle($editor, $second);
+		self::assertSame('completed', $second->status->value);
 	}
 
 	public function testGenerationDisabledFailsBeforeAnyWrite() : void{

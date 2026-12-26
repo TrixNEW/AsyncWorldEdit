@@ -146,7 +146,7 @@ final class Editor{
 				if($now >= $deadline){
 					break;
 				}
-				if($job !== null){
+				if($job !== null && !$job->cancelled){
 					$maxSteps -= $this->run($job, $now + intdiv($deadline - $now, $count - $i), intdiv($maxSteps - 1, $count - $i) + 1, $available);
 				}
 			}
@@ -171,8 +171,7 @@ final class Editor{
 
 	private function run(Job $job, int $until, int $quota, int &$available) : int{
 		if(!$job->prepared){
-			// The tick's cleanup settles cancelled jobs and unloaded worlds.
-			if($job->cancelled || !$job->world->isValid()){
+			if(!$job->world->isValid()){
 				return 0;
 			}
 			try{
@@ -199,13 +198,14 @@ final class Editor{
 				if(!$world->isValid()){
 					break;
 				}
-				if(!$steps->valid()){
-					$job->result = $steps->getReturn();
-					$this->finish($job, $job->conflicts === 0 ? JobStatus::Completed : JobStatus::Conflicted);
-					break;
-				}
+				$valid = $steps->valid();
 				// Starting the generator runs operation code, which can cancel the job.
 				if($job->cancelled){
+					break;
+				}
+				if(!$valid){
+					$job->result = $steps->getReturn();
+					$this->finish($job, $job->conflicts === 0 ? JobStatus::Completed : JobStatus::Conflicted);
 					break;
 				}
 				if(++$job->visited > $job->limit){
@@ -251,9 +251,7 @@ final class Editor{
 		$generate = $plan->generate && $settings->generateChunks;
 		$total = $plan->count();
 		$job->status = JobStatus::Preparing;
-		if($job->progressAt === 0){
-			$job->progressAt = hrtime(true);
-		}
+		$wasPending = $job->chunksPending !== [];
 		$ready = $job->chunksReady;
 		foreach(array_keys($job->chunksPending) as $key){
 			if($job->cancelled || hrtime(true) >= $until){
@@ -291,15 +289,14 @@ final class Editor{
 			return;
 		}
 		$now = hrtime(true);
-		if($job->chunksReady > $ready){
-			$job->progressAt = $now;
-		}
 		if($job->chunksReady >= $total){
 			$job->prepared = true;
 			$job->progressAt = 0;
 			if($job->waited){
 				$this->safely($job->report(...));
 			}
+		}elseif($job->chunksPending === [] || !$wasPending || $job->chunksReady > $ready){
+			$job->progressAt = $now;
 		}elseif($now - $job->progressAt > $settings->chunkTimeoutSeconds * 1000000000){
 			throw new \RuntimeException("Timed out waiting for chunks: {$job->chunksReady}/$total ready, {$job->pendingChunks()} still generating");
 		}
