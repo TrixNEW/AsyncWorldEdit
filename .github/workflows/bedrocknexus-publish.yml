@@ -32,7 +32,7 @@ jobs:
           pm-version-major: '5'
 
       - name: Check PHP syntax
-        run: find src -name '*.php' -print0 | xargs -0 -r -n1 php -l
+        run: find src -name '*.php' -print0 | xargs -0 -r php -l
 
       - name: Validate plugin manifest
         run: |
