@@ -115,7 +115,7 @@ final class Tools implements Listener{
 
 	private function isBrush(Player $player, Item $item) : bool{
 		$session = $this->plugin->edits()->sessions->find($player);
-		return $session !== null && $session->brushItem === $item->getTypeId() && $player->hasPermission('asyncworldedit.brush');
+		return $session !== null && $session->brushItem === $item->getTypeId() && !self::isWand($item) && $player->hasPermission('asyncworldedit.brush');
 	}
 
 	private function select(Player $player, int $corner, Vector3 $position, bool $skipUnchanged = false) : void{

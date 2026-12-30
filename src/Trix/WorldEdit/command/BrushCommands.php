@@ -49,7 +49,9 @@ final class BrushCommands{
 	}
 
 	private function unbind(Player $player) : void{
-		$this->edits->sessions->get($player)->brushItem = null;
+		$session = $this->edits->sessions->get($player);
+		$session->brushItem = null;
+		$session->brushPattern = null;
 		Chat::send($player, 'Brush unbound.');
 	}
 

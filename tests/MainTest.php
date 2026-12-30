@@ -9,6 +9,7 @@ use Trix\WorldEdit\Main;
 use Trix\WorldEdit\Edits;
 use Trix\WorldEdit\Sessions;
 use Trix\WorldEdit\Settings;
+use Trix\WorldEdit\command\SelectionCommands;
 use Trix\WorldEdit\engine\BlockValue;
 use Trix\WorldEdit\engine\Editor;
 use Trix\WorldEdit\geometry\Region;
@@ -28,6 +29,8 @@ use quark\block\Block;
 use quark\block\VanillaBlocks;
 use quark\event\block\BlockBreakEvent;
 use quark\event\player\PlayerInteractEvent;
+use quark\event\player\PlayerItemUseEvent;
+use quark\inventory\SimpleInventory;
 use quark\lang\Translatable;
 use quark\math\Facing;
 use quark\math\Vector3;
@@ -89,7 +92,12 @@ final class MainTest extends TestCase{
 			public array $messages = [];
 			public float $eyeY = 64.75;
 			private UuidInterface $testUuid;
-			public function __construct(private World $testWorld){ $this->testUuid = Uuid::uuid4(); }
+			private SimpleInventory $bag;
+			public function __construct(private World $testWorld){
+				$this->testUuid = Uuid::uuid4();
+				$this->bag = new SimpleInventory(1);
+			}
+			public function getInventory() : SimpleInventory{ return $this->bag; }
 			public function __destruct(){}
 			public function getUniqueId() : UuidInterface{ return $this->testUuid; }
 			public function getWorld() : World{ return $this->testWorld; }
@@ -105,7 +113,24 @@ final class MainTest extends TestCase{
 		$plugin = (new ReflectionClass(Main::class))->newInstanceWithoutConstructor();
 		(new ReflectionProperty(Main::class, 'edits'))->setValue($plugin, new Edits(new Editor($settings), $sessions, new BlockStates(), $outlines));
 		$tools = new Tools($plugin);
-		$wand = Tools::wand();
+		$commands = new SelectionCommands($plugin->edits());
+		$give = new ReflectionMethod($commands, 'wand');
+		$give->invoke($commands, $player);
+		$wand = $player->getInventory()->getItem(0);
+		self::assertTrue(Tools::isWand($wand));
+		try{
+			$give->invoke($commands, $player);
+			self::fail('Reported success with a full inventory');
+		}catch(\RuntimeException $e){
+			self::assertStringContainsString('Free an inventory slot', $e->getMessage());
+		}
+		self::assertCount(1, $player->messages);
+		self::assertSame(1, $player->getInventory()->getItem(0)->getCount());
+		$player->messages = [];
+		$sessions->get($player)->brushItem = $wand->getTypeId();
+		$use = new PlayerItemUseEvent($player, $wand, $player->getDirectionVector());
+		$tools->onUse($use);
+		self::assertFalse($use->isCancelled());
 		$block = $world->getBlockAt(2, 64, 0);
 		$click = new PlayerInteractEvent($player, $wand, $block, null, Facing::WEST, PlayerInteractEvent::LEFT_CLICK_BLOCK);
 		$break = new BlockBreakEvent($player, $block, $wand, true);
