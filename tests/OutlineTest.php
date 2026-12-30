@@ -15,6 +15,18 @@ final class OutlineTest extends TestCase{
 		self::assertCount(6, array_unique(array_map(serialize(...), $points)));
 	}
 
+	public function testThinCurvedSelectionsIncludeBothEndsOfEachRun() : void{
+		foreach(['ellipsoid', 'cylinder'] as $shape){
+			foreach([1, 2, 5, 6, 7, 8, 12, 13, 10000] as $width){
+				$region = new Region(-7, 4, -1, $width - 8, 4, -1, $shape);
+				$points = iterator_to_array(Outlines::points($region));
+				self::assertContains([-7.0, 4.5, -0.5], $points);
+				self::assertContains([$width - 7.0, 4.5, -0.5], $points);
+				self::assertCount(count($points), array_unique(array_map(serialize(...), $points)));
+			}
+		}
+	}
+
 	public function testOutlineSamplingHasConstantPacketBoundAtAnySelectionSize() : void{
 		foreach(['cuboid','ellipsoid','cylinder'] as $shape){
 			$region=new Region(-10000,-64,-10000,10000,319,10000,$shape);

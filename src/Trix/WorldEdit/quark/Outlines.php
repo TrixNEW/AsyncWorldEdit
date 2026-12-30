@@ -211,7 +211,7 @@ final class Outlines{
 			}
 			return;
 		}
-		$seen = [];
+		$centerLines = [];
 		$min = [$region->minX, $region->minY, $region->minZ];
 		$size = $region->size();
 		$cylinder = $region->shape === 'cylinder';
@@ -227,31 +227,34 @@ final class Outlines{
 					$voxel = $min;
 					$voxel[$fixed] = $slice;
 					$voxel[$across] += intdiv((2 * $i + 1) * $size[$across], 2 * $samples);
+					// Only the shared center line can occur in two perpendicular slices.
+					if(!$cylinder && $voxel[$across] === $min[$across] + intdiv($size[$across] - 1, 2)){
+						if(isset($centerLines[$normal])){
+							continue;
+						}
+						$centerLines[$normal] = true;
+					}
 					$voxel[$normal] += $middle;
 					if(!$region->contains(...$voxel)){
 						continue;
 					}
-					foreach([-1, 1] as $side){
-						$inside = 0;
-						$outside = ($side === -1 ? $middle : $size[$normal] - 1 - $middle) + 1;
-						// Each line through the center has one contiguous run of selected blocks.
-						while($outside - $inside > 1){
-							$distance = intdiv($inside + $outside, 2);
-							$voxel[$normal] = $min[$normal] + $middle + $distance * $side;
-							if($region->contains(...$voxel)){
-								$inside = $distance;
-							}else{
-								$outside = $distance;
-							}
-						}
-						$point = [$voxel[0] + 0.5, $voxel[1] + 0.5, $voxel[2] + 0.5];
-						$point[$normal] = (float) ($min[$normal] + $middle + $inside * $side + ($side === 1 ? 1 : 0));
-						$key = implode(',', $point);
-						if(!isset($seen[$key])){
-							$seen[$key] = true;
-							yield $point;
+					// The selected run is symmetric, so find its first voxel and mirror its outer face.
+					$lo = 0;
+					$hi = $middle;
+					while($lo < $hi){
+						$mid = intdiv($lo + $hi, 2);
+						$voxel[$normal] = $min[$normal] + $mid;
+						if($region->contains(...$voxel)){
+							$hi = $mid;
+						}else{
+							$lo = $mid + 1;
 						}
 					}
+					$point = [$voxel[0] + 0.5, $voxel[1] + 0.5, $voxel[2] + 0.5];
+					$point[$normal] = (float) ($min[$normal] + $lo);
+					yield $point;
+					$point[$normal] = (float) ($min[$normal] + $size[$normal] - $lo);
+					yield $point;
 				}
 			}
 		}
