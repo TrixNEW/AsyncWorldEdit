@@ -540,11 +540,13 @@ final class Integration extends PluginBase{
 			public function hasPermission(\quark\permission\Permission|string $name) : bool{ return $name === "asyncworldedit.brush"; }
 			public function sendMessage(\quark\lang\Translatable|string $message) : void{ $this->message = \quark\utils\TextFormat::clean($message); }
 		};
-		$sender->setScreenLineHeight(6);
+		$sender->setScreenLineHeight(5);
 		$root->dispatchLine($sender, "/we", []);
-		$this->check(str_contains($sender->message, "//brush sphere <pattern>") && str_contains($sender->message, "//we 2") && !str_contains($sender->message, "//wand"), "Help filters permissions before pagination");
+		$this->check(str_contains($sender->message, "//brush sphere <pattern>") && str_contains($sender->message, "//we 2") && !str_contains($sender->message, "//wand") && !str_contains($sender->message, "//brush clipboard"), "Help filters permissions before pagination");
 		$root->dispatchLine($sender, "/we", ["2"]);
 		$this->check(str_contains($sender->message, "//mask") && str_contains($sender->message, "//range") && !str_contains($sender->message, "//brush sphere"), "Help shows actual shortcuts on the next page");
+		$root->dispatchLine($sender, "/we", ["3"]);
+		$this->check(str_contains($sender->message, "Choose a help page from 1 to 2"), "Help rejects pages beyond the permitted commands");
 		$binding = null;
 		foreach($root->getPreparedSyntaxes() ?? [] as $syntax){
 			if($syntax->getPath() === "set"){

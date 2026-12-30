@@ -102,16 +102,23 @@ final class Commands{
 	}
 
 	private function help(CommandSender $sender, int $page = 1) : void{
-		$entries = [];
-		foreach($this->shortcuts as $command){
+		$size = $sender->getScreenLineHeight();
+		$count = 0;
+		$lines = [];
+		foreach($this->shortcuts as $name => $command){
 			foreach($command->getSyntaxes() as $syntax){
-				if($syntax->testPermissionSilent($sender)){
-					$entries[] = [$command->getLabel(), $syntax];
+				if(!$syntax->testPermissionSilent($sender) ||
+					($name === 'brush' && $syntax->getPath() === 'clipboard' && !$sender->hasPermission('asyncworldedit.clipboard'))){
+					continue;
+				}
+				if(intdiv($count++, $size) === $page - 1){
+					$label = $command->getLabel();
+					$usage = rtrim("/$label " . $syntax->getPath());
+					$lines[] = '  ' . Chat::value($usage) . substr($syntax->getUsage($label), strlen($usage));
 				}
 			}
 		}
-		$pages = array_chunk($entries, $sender->getScreenLineHeight());
-		$total = count($pages);
+		$total = (int) ceil($count / $size);
 		if($total === 0){
 			Chat::error($sender, 'No commands available.');
 			return;
@@ -119,14 +126,9 @@ final class Commands{
 		if($page > $total){
 			throw new \InvalidArgumentException("Choose a help page from 1 to $total.");
 		}
-		$lines = [F::WHITE . 'AsyncWorldEdit  ' . Chat::value("$page/$total")];
-		foreach($pages[$page - 1] as [$label, $syntax]){
-			$command = rtrim("/$label " . $syntax->getPath());
-			$lines[] = '  ' . Chat::value($command) . substr($syntax->getUsage($label), strlen($command));
-		}
 		if($page < $total){
-			$lines[] = F::GRAY . 'Next page  ' . Chat::value('//we ' . ($page + 1));
+			$lines[] = F::GRAY . 'Next page  ' . Chat::value('/' . $this->root->getLabel() . ' ' . ($page + 1));
 		}
-		Chat::send($sender, implode("\n", $lines));
+		Chat::send($sender, F::WHITE . 'AsyncWorldEdit  ' . Chat::value("$page/$total") . "\n" . implode("\n", $lines));
 	}
 }
