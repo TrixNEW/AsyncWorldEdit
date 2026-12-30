@@ -46,10 +46,15 @@ final class Main extends PluginBase{
 	}
 
 	protected function onDisable() : void{
-		if(isset($this->editor)){
-			$this->outlines->close();
-			$this->editor->shutdown();
-			$this->files->shutdown();
+		// A packet hook can throw during outline removal, and enable may have stopped partway.
+		try{
+			($this->outlines ?? null)?->close();
+		}finally{
+			try{
+				($this->editor ?? null)?->shutdown();
+			}finally{
+				($this->files ?? null)?->shutdown();
+			}
 		}
 	}
 

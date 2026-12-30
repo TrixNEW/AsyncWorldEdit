@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Trix\WorldEdit\quark;
 
+use Trix\WorldEdit\Session;
 use Trix\WorldEdit\Sessions;
 use Trix\WorldEdit\geometry\Region;
 use pocketmine\network\mcpe\protocol\PrimitiveShapesPacket;
@@ -21,10 +22,10 @@ final class Outlines{
 	private const RANGE = 96;
 	// Shape IDs are local to each client. Reserve twelve consecutive IDs for AWE.
 	private const EDGE_ID = 0x41574500;
-	/** @var array<string, array{Region, int}> */
+	/** @var array<int, array{array{int,int,int}, array{int,int,int}, int}> Last accepted corners and dimension per connection. */
 	private array $boxes = [];
 
-	/** @var array<string, Player> */
+	/** @var array<int, Player> */
 	private array $viewers = [];
 	/** @var TaskHandler<ClosureTask>|null */
 	private ?TaskHandler $task = null;
@@ -33,19 +34,33 @@ final class Outlines{
 	public function __construct(private readonly TaskScheduler $scheduler, private readonly Sessions $sessions){}
 
 	public function refresh(Player $player) : void{
-		$owner = Sessions::owner($player);
+		$this->sync($player);
+	}
+
+	private function visibleSelection(Player $player) : ?Session{
 		$session = $this->sessions->find($player);
-		if(!$this->closed && $player->isConnected() && $session !== null && $session->outline && $session->first !== null && $session->second !== null &&
-			$session->worldId === QuarkWorld::worldId($player->getWorld()) && $player->hasPermission('asyncworldedit.selection')){
-			$this->viewers[$owner] = $player;
+		return !$this->closed && $player->isConnected() && $session?->outline && $session->first !== null && $session->second !== null &&
+			$session->worldId === QuarkWorld::worldId($player->getWorld()) && $player->hasPermission('asyncworldedit.selection') ? $session : null;
+	}
+
+	private function sync(Player $player) : ?Session{
+		$owner = spl_object_id($player);
+		$session = $this->visibleSelection($player);
+		if($session !== null){
+			if(!isset($this->viewers[$owner])){
+				$this->viewers[$owner] = $player;
+				$this->schedule();
+			}
 			if($session->shape !== 'cuboid'){
 				$this->clearBox($player, $owner);
 			}
-		}else{
-			$this->clearBox($player, $owner);
-			unset($this->viewers[$owner]);
+			return $session;
 		}
-		$this->schedule();
+		if(isset($this->viewers[$owner]) && $this->clearBox($player, $owner)){
+			unset($this->viewers[$owner]);
+			$this->schedule();
+		}
+		return null;
 	}
 
 	public function refreshAll() : void{
@@ -56,40 +71,55 @@ final class Outlines{
 
 	/** Teleport events fire before the move, so check the new world a tick later. */
 	public function refreshLater(Player $player) : void{
-		if(!$this->closed && ($this->sessions->find($player)->outline ?? false)){
-			$this->scheduler->scheduleDelayedTask(new ClosureTask(function() use ($player) : void{ $this->refresh($player); }), 1);
+		$session = $this->sessions->find($player);
+		if(!$this->closed && $session?->outline && $session->first !== null && $session->second !== null){
+			$this->scheduler->scheduleDelayedTask(new ClosureTask(function() use ($player) : void{
+				if($player->isConnected()){
+					$this->refresh($player);
+				}
+			}), 1);
 		}
 	}
 
 	public function forget(Player $player) : void{
-		$owner = Sessions::owner($player);
+		$owner = spl_object_id($player);
 		$this->clearBox($player, $owner);
-		unset($this->viewers[$owner]);
+		unset($this->viewers[$owner], $this->boxes[$owner]);
 		$this->schedule();
 	}
 
 	public function close() : void{
 		$this->closed = true;
-		foreach($this->viewers as $owner => $player){
-			$this->clearBox($player, $owner);
-		}
+		$viewers = $this->viewers;
 		$this->viewers = [];
 		$this->schedule();
+		try{
+			foreach($viewers as $owner => $player){
+				$this->clearBox($player, $owner);
+			}
+		}finally{
+			$this->boxes = [];
+		}
 	}
 
-	private function clearBox(Player $player, string $owner) : void{
+	private function clearBox(Player $player, int $owner) : bool{
 		if(!isset($this->boxes[$owner])){
-			return;
+			return true;
 		}
-		[, $dimension] = $this->boxes[$owner];
+		$box = $this->boxes[$owner];
 		unset($this->boxes[$owner]);
 		if($player->isConnected()){
 			$remove = [];
 			for($i = 0; $i < 12; ++$i){
-				$remove[] = PacketShapeData::remove(self::EDGE_ID + $i, $dimension);
+				$remove[] = PacketShapeData::remove(self::EDGE_ID + $i, $box[2]);
 			}
-			$player->getNetworkSession()->sendDataPacket(PrimitiveShapesPacket::create($remove));
+			// A send hook can veto the removal. Keep the viewer scheduled to retry.
+			if(!$player->getNetworkSession()->sendDataPacket(PrimitiveShapesPacket::create($remove)) && isset($this->viewers[$owner])){
+				$this->boxes[$owner] = $box;
+				return false;
+			}
 		}
+		return true;
 	}
 
 	private function schedule() : void{
@@ -113,28 +143,34 @@ final class Outlines{
 			}
 		}
 		next($this->viewers);
-		$this->refresh($player);
-		$session = $this->sessions->find($player);
-		$owner = Sessions::owner($player);
-		if($session === null || !isset($this->viewers[$owner])){
+		$session = $this->sync($player);
+		if($session === null || $session->first === null || $session->second === null){
 			return;
 		}
-		$region = $session->selection(QuarkWorld::worldId($player->getWorld()));
-		if($region->shape === 'cuboid' && class_exists(PrimitiveShapesPacket::class)){
+		if($session->shape === 'cuboid' && class_exists(PrimitiveShapesPacket::class) && method_exists($player->getNetworkSession(), 'sendDataPacketIf')){
+			$owner = spl_object_id($player);
 			$dimension = $player->getWorld()->getDimension()->networkId;
-			if(($this->boxes[$owner] ?? null) == [$region, $dimension]){
+			$box = $this->boxes[$owner] ?? null;
+			if($box !== null && $box[0] === $session->first && $box[1] === $session->second && $box[2] === $dimension){
 				return;
 			}
+			$region = Region::between($session->first, $session->second);
+			$box = [$session->first, $session->second, $dimension];
 			$lines = [];
 			$color = new Color(40, 220, 230);
 			foreach(self::edges($region) as $i => [$start, $end]){
 				$lines[] = PacketShapeData::line(self::EDGE_ID + $i, new Vector3(...$start), new Vector3(...$end), $color, $dimension);
 			}
-			if($player->getNetworkSession()->sendDataPacket(PrimitiveShapesPacket::create($lines))){
-				$this->boxes[$owner] = [$region, $dimension];
+			// Packet hooks can clear or replace a selection before Quark queues the lines.
+			if($player->getNetworkSession()->sendDataPacketIf(PrimitiveShapesPacket::create($lines), function() use ($owner, $player, $box) : bool{
+				$current = $this->visibleSelection($player);
+				return isset($this->viewers[$owner]) && $current?->shape === 'cuboid' && $current->first === $box[0] && $current->second === $box[1];
+			})){
+				$this->boxes[$owner] = $box;
 			}
 			return;
 		}
+		$region = Region::between($session->first, $session->second, $session->shape);
 		$particle = new DustParticle(new Color(40, 220, 230));
 		$position = $player->getPosition();
 		foreach(self::points($region) as [$x, $y, $z]){

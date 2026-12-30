@@ -16,6 +16,9 @@ use Trix\WorldEdit\quark\Outlines;
 use Trix\WorldEdit\quark\QuarkWorld;
 use Trix\WorldEdit\quark\Tools;
 use PHPUnit\Framework\TestCase;
+use pmmp\encoding\ByteBufferReader;
+use pocketmine\network\mcpe\protocol\PrimitiveShapesPacket;
+use quark\network\mcpe\protocol\EncodedPacket;
 use ReflectionClass;
 use ReflectionMethod;
 use ReflectionProperty;
@@ -155,7 +158,15 @@ final class MainTest extends TestCase{
 		$scheduler->shutdown();
 	}
 
-	public function testOutlinesOnlyScheduleForEnabledSelectionViewers() : void{
+	public function testDisableAfterPartialEnableStopsEditingWithoutWorkers() : void{
+		$plugin = (new ReflectionClass(Main::class))->newInstanceWithoutConstructor();
+		$editor = new Editor(new Settings());
+		(new ReflectionProperty(Main::class, 'editor'))->setValue($plugin, $editor);
+		(new ReflectionMethod(Main::class, 'onDisable'))->invoke($plugin);
+		self::assertTrue((new ReflectionProperty(Editor::class, 'closed'))->getValue($editor));
+	}
+
+	public function testOutlinePacketsFollowSelectionAndConnectionLifetime() : void{
 		$scheduler = new TaskScheduler('Outline test');
 		$scheduler->setEnabled(true);
 		$sessions = new Sessions(1048576);
@@ -172,7 +183,7 @@ final class MainTest extends TestCase{
 			public \quark\network\mcpe\NetworkSession $network;
 			public function getNetworkSession() : \quark\network\mcpe\NetworkSession{ return $this->network; }
 			private UuidInterface $testUuid;
-			public function __construct(private World $testWorld){ $this->testUuid = Uuid::uuid4(); }
+			public function __construct(public World $testWorld){ $this->testUuid = Uuid::uuid4(); }
 			public function __destruct(){}
 			public function getUniqueId() : UuidInterface{ return $this->testUuid; }
 			public function getWorld() : World{ return $this->testWorld; }
@@ -196,10 +207,18 @@ final class MainTest extends TestCase{
 
 		$packets = [];
 		$player->network = $this->createMock(\quark\network\mcpe\NetworkSession::class);
-		$player->network->method('sendDataPacket')->willReturnCallback(static function($packet) use (&$packets) : bool{
-			$packets[] = $packet->getShapes();
+		$hook = null;
+		$send = static function(PrimitiveShapesPacket $packet, ?\Closure $condition = null) use (&$packets, &$hook) : bool{
+			if(($hook !== null && !$hook()) || ($condition !== null && !$condition())){
+				return false;
+			}
+			$decoded = new PrimitiveShapesPacket();
+			$decoded->decode(new ByteBufferReader(EncodedPacket::encode($packet)));
+			$packets[] = $decoded->getShapes();
 			return true;
-		});
+		};
+		$player->network->method('sendDataPacket')->willReturnCallback(static fn($packet) => $send($packet));
+		$player->network->method('sendDataPacketIf')->willReturnCallback($send);
 		$scheduler->mainThreadHeartbeat(20);
 		$scheduler->mainThreadHeartbeat(40);
 		self::assertCount(1, $packets);
@@ -214,8 +233,13 @@ final class MainTest extends TestCase{
 		self::assertCount(8, $corners);
 		self::assertSame(3, $corners['3,3,3']);
 		self::assertSame(3, $corners['0,0,0']);
+		$hook = static fn() => false;
 		$session->outline = false;
 		$outlines->refresh($player);
+		self::assertCount(1, $packets);
+		self::assertSame($handler, $task->getValue($outlines));
+		$hook = null;
+		$scheduler->mainThreadHeartbeat(60);
 		self::assertCount(12, $packets[1]);
 		foreach($packets[1] as $i => $remove){
 			self::assertNull($remove->getType());
@@ -225,9 +249,51 @@ final class MainTest extends TestCase{
 		self::assertFalse($scheduler->isQueued($handler));
 		$session->outline = true;
 		$outlines->refresh($player);
-		self::assertNotNull($task->getValue($outlines));
-		$player->connected = false;
+		$hook = static function() use ($session, $outlines, $player) : bool{
+			$session->clearSelection();
+			$outlines->refresh($player);
+			return true;
+		};
+		$scheduler->mainThreadHeartbeat(80);
+		self::assertCount(2, $packets, 'A cleared selection must not be queued by an in-flight send');
+		self::assertNull($task->getValue($outlines));
+		$hook = null;
+		$session->select(new Region(-3, 2, 1, -3, 2, 1));
 		$outlines->refresh($player);
+		$scheduler->mainThreadHeartbeat(100);
+		self::assertCount(3, $packets);
+		$session->second = [5, 2, 1];
+		$outlines->refresh($player);
+		$scheduler->mainThreadHeartbeat(120);
+		self::assertSame(6.0, $packets[3][0]->getPayload()->getLineEndLocation()->x);
+		self::assertSame($packets[2][0]->getNetworkId(), $packets[3][0]->getNetworkId());
+		$session->shape = 'ellipsoid';
+		$outlines->refresh($player);
+		self::assertNull($packets[4][0]->getType());
+		$session->shape = 'cuboid';
+		$outlines->refreshLater($player);
+		$player->connected = false;
+		$outlines->forget($player);
+		$replacement = clone $player;
+		$replacement->connected = true;
+		$outlines->refresh($replacement);
+		$scheduler->mainThreadHeartbeat(121);
+		$scheduler->mainThreadHeartbeat(140);
+		self::assertCount(6, $packets);
+		$other = clone $world;
+		(new ReflectionProperty(World::class, 'worldId'))->setValue($other, 1201);
+		$outlines->refreshLater($replacement);
+		$replacement->testWorld = $other;
+		$scheduler->mainThreadHeartbeat(141);
+		self::assertNull($packets[6][0]->getType());
+		self::assertNull($task->getValue($outlines));
+		$outlines->refreshLater($replacement);
+		$replacement->testWorld = $world;
+		$scheduler->mainThreadHeartbeat(142);
+		$scheduler->mainThreadHeartbeat(162);
+		self::assertCount(8, $packets);
+		$outlines->close();
+		self::assertNull($packets[8][0]->getType());
 		self::assertNull($task->getValue($outlines));
 		$scheduler->shutdown();
 	}
