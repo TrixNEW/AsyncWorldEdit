@@ -9,6 +9,12 @@ use Trix\WorldEdit\quark\Outlines;
 use PHPUnit\Framework\TestCase;
 
 final class OutlineTest extends TestCase{
+	public function testSingleBlockEllipsoidMarksEachFaceOnce() : void{
+		$points = iterator_to_array(Outlines::points(new Region(-2, 0, 3, -2, 0, 3, 'ellipsoid')));
+		self::assertCount(6, $points);
+		self::assertCount(6, array_unique(array_map(serialize(...), $points)));
+	}
+
 	public function testOutlineSamplingHasConstantPacketBoundAtAnySelectionSize() : void{
 		foreach(['cuboid','ellipsoid','cylinder'] as $shape){
 			$region=new Region(-10000,-64,-10000,10000,319,10000,$shape);

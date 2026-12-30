@@ -37,7 +37,9 @@ Everything lives under `//we` (alias `//worldedit`); `//we` on its own lists wha
 
 Selections can be cuboids, ellipsoids or cylinders. Patterns support weights and `#existing`; masks support `#air`, `#solid`, `!`, `&`, `,` and parentheses. The global mask applies to the blocks being replaced, except for `move` and `stack`, where it selects which source blocks move.
 
-Curved selection outlines follow the selected blocks. Clipboard pastes preserve the selection shape, including after rotations and flips. Schematic exports store the full bounding box. Look targeting for `hpos1`, `hpos2` and brushes uses block collision shapes, so the ray can pass through the empty half of a slab.
+Cuboid selections show a private wireframe around the outer block edges. Quark builds without primitive shapes use particles instead. Curved outlines mark exposed block faces. Use `//outline` to toggle the preview.
+
+Clipboard pastes preserve the selection shape, including after rotations and flips. Schematic exports store the full bounding box. Look targeting for `hpos1`, `hpos2` and brushes uses block collision shapes, so the ray can pass through the empty half of a slab.
 
 ## Behaviour and limits
 

@@ -162,12 +162,15 @@ final class MainTest extends TestCase{
 		$outlines = new Outlines($scheduler, $sessions);
 		$world = new class extends World{
 			public function __construct(){}
+			public function getDimension() : \quark\world\Dimension{ return new \quark\world\Dimension('test:world', 0, 0, 256); }
 			public function getFolderName() : string{ return 'outline-test'; }
 			public function isLoaded() : bool{ return true; }
 		};
 		(new ReflectionProperty(World::class, 'worldId'))->setValue($world, 1200);
 		$player = new class($world) extends Player{
 			public bool $connected = true;
+			public \quark\network\mcpe\NetworkSession $network;
+			public function getNetworkSession() : \quark\network\mcpe\NetworkSession{ return $this->network; }
 			private UuidInterface $testUuid;
 			public function __construct(private World $testWorld){ $this->testUuid = Uuid::uuid4(); }
 			public function __destruct(){}
@@ -191,8 +194,33 @@ final class MainTest extends TestCase{
 		$outlines->refresh($player);
 		self::assertSame($handler, $task->getValue($outlines));
 
+		$packets = [];
+		$player->network = $this->createMock(\quark\network\mcpe\NetworkSession::class);
+		$player->network->method('sendDataPacket')->willReturnCallback(static function($packet) use (&$packets) : bool{
+			$packets[] = $packet->getShapes();
+			return true;
+		});
+		$scheduler->mainThreadHeartbeat(20);
+		$scheduler->mainThreadHeartbeat(40);
+		self::assertCount(1, $packets);
+		self::assertCount(12, $packets[0]);
+		$corners = [];
+		foreach($packets[0] as $line){
+			foreach([$line->getLocation(), $line->getPayload()->getLineEndLocation()] as $point){
+				$key = implode(',', [$point->x, $point->y, $point->z]);
+				$corners[$key] = ($corners[$key] ?? 0) + 1;
+			}
+		}
+		self::assertCount(8, $corners);
+		self::assertSame(3, $corners['3,3,3']);
+		self::assertSame(3, $corners['0,0,0']);
 		$session->outline = false;
 		$outlines->refresh($player);
+		self::assertCount(12, $packets[1]);
+		foreach($packets[1] as $i => $remove){
+			self::assertNull($remove->getType());
+			self::assertSame($packets[0][$i]->getNetworkId(), $remove->getNetworkId());
+		}
 		self::assertNull($task->getValue($outlines));
 		self::assertFalse($scheduler->isQueued($handler));
 		$session->outline = true;
