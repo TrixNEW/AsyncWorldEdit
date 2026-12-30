@@ -31,7 +31,7 @@ final class HistoryCommands{
 		if($session !== null){
 			$this->schematics->cancel($session);
 		}
-		Chat::send($player, 'Cancellation requested. Applied changes remain undoable.');
+		Chat::send($player, 'Cancellation requested.');
 	}
 
 	private function status(Player $player) : void{

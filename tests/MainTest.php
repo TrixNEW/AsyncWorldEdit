@@ -9,6 +9,7 @@ use Trix\WorldEdit\Main;
 use Trix\WorldEdit\Edits;
 use Trix\WorldEdit\Sessions;
 use Trix\WorldEdit\Settings;
+use Trix\WorldEdit\command\ClipboardCommands;
 use Trix\WorldEdit\command\SelectionCommands;
 use Trix\WorldEdit\engine\BlockValue;
 use Trix\WorldEdit\engine\Editor;
@@ -160,6 +161,48 @@ final class MainTest extends TestCase{
 		$fence = Tools::target($player, 5);
 		self::assertSame(3, $fence?->getFloorX());
 		self::assertSame(64, $fence->getFloorY());
+	}
+
+	public function testSchematicAndEditorWorkShareOneOperationSlot() : void{
+		$player = new class extends Player{
+			/** @var list<string> */
+			public array $messages = [];
+			public function __construct(){ $this->uuid = Uuid::uuid4(); }
+			public function __destruct(){}
+			public function isConnected() : bool{ return true; }
+			public function hasPermission(\quark\permission\Permission|string $name) : bool{ return false; }
+			public function sendMessage(Translatable|string $message) : void{ $this->messages[] = F::clean($message); }
+		};
+		$sessions = new Sessions(1048576);
+		$edits = new Edits(new Editor(new Settings()), $sessions, new BlockStates(), new Outlines(new TaskScheduler('Jobs'), $sessions));
+		$session = $sessions->get($player);
+		$session->file = (new \Vow\Deferred())->promise;
+		$world = new MemoryWorld();
+		$steps = (static function() : \Generator{
+			yield null;
+			return new \Trix\WorldEdit\schematic\SchematicData(1, 1, 1, pack('V', 0), ['minecraft:air']);
+		})();
+		try{
+			$edits->submit($player, $world, $steps, 1, null);
+			self::fail('Started a job during file transfer');
+		}catch(\RuntimeException){
+			self::assertNull($edits->editor->active(Sessions::owner($player)));
+		}
+		$session->file = null;
+		$job = $edits->submit($player, $world, $steps, 1, null);
+		self::assertStringNotContainsString('//cancel', $player->messages[0]);
+		try{
+			$commands = new ClipboardCommands($edits);
+			(new ReflectionMethod($commands, 'clear'))->invoke($commands, $player);
+			self::fail('Allowed clipboard replacement during a job');
+		}catch(\RuntimeException){
+			self::assertSame($job, $edits->editor->active(Sessions::owner($player)));
+		}
+		for($i = 0; $i < 5 && !$job->isFinished(); ++$i){
+			$edits->editor->tick();
+		}
+		self::assertSame($session, $edits->idleSession($player));
+		self::assertSame('[WE] Schematic prepared. Saving...', end($player->messages));
 	}
 
 	public function testEditorTaskRunsOnlyWhileJobsExist() : void{

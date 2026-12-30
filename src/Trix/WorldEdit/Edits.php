@@ -36,6 +36,14 @@ final class Edits{
 		private readonly Outlines $outlines
 	){}
 
+	public function idleSession(Player $player) : Session{
+		$session = $this->sessions->get($player);
+		if($session->file !== null || $this->editor->active(Sessions::owner($player)) !== null){
+			throw new \RuntimeException('Finish your current operation first');
+		}
+		return $session;
+	}
+
 	public function world(Player $player) : QuarkWorld{
 		return new QuarkWorld($player->getWorld());
 	}
@@ -216,6 +224,7 @@ final class Edits{
 	}
 
 	public function restore(Player $player, bool $redo) : void{
+		$this->idleSession($player);
 		$this->editor->restore(Sessions::owner($player), $this->world($player), $redo, self::report($player));
 	}
 
@@ -259,6 +268,7 @@ final class Edits{
 	 * @param ChunkPlan|null $chunks the chunks to prepare; defaults to those under $bounds, generating what is missing
 	 */
 	public function submit(Player $player, WorldAccess $world, \Generator $steps, int $limit, ?Region $bounds, ?Mask $mask = null, ?\Closure $then = null, ?ChunkPlan $chunks = null) : Job{
+		$this->idleSession($player);
 		$report = self::report($player);
 		$job = $this->editor->submit(Sessions::owner($player), $world, $steps, $limit, $bounds, $mask, static function(Job $job) use ($then, $report) : void{
 			if($then !== null){
@@ -274,13 +284,20 @@ final class Edits{
 				Chat::send($player, self::progress($job));
 			}
 		});
-		Chat::send($player, 'Queued job ' . Chat::value("#$job->id") . '. ' . Chat::value('//status') . ' or ' . Chat::value('//cancel'));
+		$message = 'Queued job ' . Chat::value("#$job->id") . '.';
+		if($player->hasPermission('asyncworldedit.edit')){
+			$message .= ' ' . Chat::value('//status') . ' or ' . Chat::value('//cancel');
+		}
+		Chat::send($player, $message);
 		return $job;
 	}
 
 	/** One line describing what a running job is doing. */
 	public static function progress(Job $job) : string{
 		$label = 'Job ' . Chat::value("#$job->id") . '  ';
+		if($job->cancelled){
+			return $label . F::YELLOW . 'Cancellation requested.';
+		}
 		if(!$job->prepared){
 			$pending = $job->pendingChunks();
 			return $label . Chat::value("$job->chunksReady/{$job->chunksTotal()}") . ' chunks ready' . ($pending > 0 ? ", $pending generating" : '') . '.';
@@ -302,6 +319,10 @@ final class Edits{
 	private static function report(Player $player) : \Closure{
 		return static function(Job $job) use ($player) : void{
 			if($player->isConnected()){
+				if($job->status === JobStatus::Completed && $job->result instanceof schematic\SchematicData){
+					Chat::send($player, 'Schematic prepared. Saving...');
+					return;
+				}
 				$color = match($job->status){
 					JobStatus::Completed => F::GREEN,
 					JobStatus::Failed => F::RED,

@@ -25,7 +25,7 @@ final class Schematics{
 	public function __construct(private readonly SchematicService $files, private readonly Edits $edits){}
 
 	public function load(Player $player, string $name) : void{
-		$session = $this->idleSession($player);
+		$session = $this->edits->idleSession($player);
 		$request = $this->files->load($name);
 		$this->track($session, $request, function(SchematicData $data) use ($player) : void{
 			try{
@@ -38,7 +38,7 @@ final class Schematics{
 	}
 
 	public function save(Player $player, string $name) : void{
-		$session = $this->idleSession($player);
+		$session = $this->edits->idleSession($player);
 		$clipboard = $session->clipboard ?? throw new \RuntimeException('Your clipboard is empty');
 		if(!str_contains($name, '.')){
 			$name .= '.mcstructure';
@@ -129,14 +129,6 @@ final class Schematics{
 				$this->edits->sessions->setClipboard($session, $job->result);
 			}
 		});
-	}
-
-	private function idleSession(Player $player) : Session{
-		$session = $this->edits->sessions->get($player);
-		if($session->file !== null || $this->edits->editor->active(Sessions::owner($player)) !== null){
-			throw new \RuntimeException('Finish your current operation first');
-		}
-		return $session;
 	}
 
 	/**
