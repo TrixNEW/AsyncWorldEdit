@@ -9,7 +9,7 @@ use quark\command\CommandSender;
 use quark\command\utils\CommandException;
 use quark\plugin\Plugin;
 use quark\plugin\PluginOwned;
-use quark\utils\TextFormat;
+use Trix\WorldEdit\Chat;
 
 final class WorldEditCommand extends Command implements PluginOwned{
 	/** @param list<string> $aliases */
@@ -30,10 +30,10 @@ final class WorldEditCommand extends Command implements PluginOwned{
 				throw $e;
 			}
 			if($e instanceof \InvalidArgumentException || $e instanceof \RuntimeException){
-				$sender->sendMessage(TextFormat::RED . 'AsyncWorldEdit: ' . $e->getMessage());
+				Chat::error($sender, $e->getMessage());
 			}else{
 				$this->plugin->getLogger()->logException($e);
-				$sender->sendMessage(TextFormat::RED . 'AsyncWorldEdit: the command failed; see the server log.');
+				Chat::error($sender, 'Command failed. See the server log.');
 			}
 			return null;
 		}

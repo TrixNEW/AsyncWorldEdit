@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Trix\WorldEdit\command;
 
+use Trix\WorldEdit\Chat;
 use Trix\WorldEdit\Edits;
 use quark\command\argument\EnumArgument;
 use quark\command\argument\IntegerArgument;
@@ -24,17 +25,17 @@ final class ClipboardCommands{
 	private function rotate(Player $player, int $degrees) : void{
 		$session = $this->edits->sessions->get($player);
 		$this->edits->sessions->setClipboard($session, ($session->clipboard ?? throw new \RuntimeException('Your clipboard is empty'))->rotate($degrees));
-		$player->sendMessage('Clipboard rotated.');
+		Chat::send($player, 'Rotated clipboard by ' . Chat::value($degrees . '°') . '.');
 	}
 
 	private function flip(Player $player, string $axis) : void{
 		$session = $this->edits->sessions->get($player);
 		$this->edits->sessions->setClipboard($session, ($session->clipboard ?? throw new \RuntimeException('Your clipboard is empty'))->flip($axis));
-		$player->sendMessage('Clipboard mirrored.');
+		Chat::send($player, 'Mirrored clipboard along the ' . Chat::value(strtoupper($axis)) . ' axis.');
 	}
 
 	private function clear(Player $player) : void{
 		$this->edits->sessions->setClipboard($this->edits->sessions->get($player), null);
-		$player->sendMessage('Clipboard cleared.');
+		Chat::send($player, 'Clipboard cleared.');
 	}
 }

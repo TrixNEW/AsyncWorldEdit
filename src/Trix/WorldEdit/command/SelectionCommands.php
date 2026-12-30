@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Trix\WorldEdit\command;
 
+use Trix\WorldEdit\Chat;
 use Trix\WorldEdit\Edits;
 use Trix\WorldEdit\pattern\Mask;
 use Trix\WorldEdit\quark\Tools;
@@ -33,18 +34,20 @@ final class SelectionCommands{
 	}
 
 	private function wand(Player $player) : void{
-		$player->getInventory()->addItem(Tools::wand());
-		$player->sendMessage('Left click: position 1. Right click: position 2.');
+		if($player->getInventory()->addItem(Tools::wand()) !== []){
+			throw new \RuntimeException('Free an inventory slot and try //wand again.');
+		}
+		Chat::send($player, Chat::value('Left-click') . ' for position 1. ' . Chat::value('Right-click') . ' for position 2.');
 	}
 
 	private function shape(Player $player, string $shape = 'cuboid') : void{
 		$session = $this->edits->sessions->get($player);
 		if($shape === 'clear'){
 			$session->clearSelection();
-			$player->sendMessage('Selection cleared.');
+			Chat::send($player, 'Selection cleared.');
 		}else{
 			$session->shape = $shape;
-			$player->sendMessage("Selection shape: $shape");
+			Chat::send($player, 'Selection shape set to ' . Chat::value($shape) . '.');
 		}
 		$this->edits->refreshOutline($player);
 	}
@@ -53,7 +56,7 @@ final class SelectionCommands{
 		$session = $this->edits->sessions->get($player);
 		$session->outline = !$session->outline;
 		$this->edits->refreshOutline($player);
-		$player->sendMessage('Selection outlines ' . ($session->outline ? 'enabled.' : 'disabled.'));
+		Chat::send($player, 'Selection outlines ' . Chat::value($session->outline ? 'enabled' : 'disabled') . '.');
 	}
 
 	private function resize(Player $player, string $mode, int $amount, string $direction) : void{
@@ -70,6 +73,7 @@ final class SelectionCommands{
 	private function size(Player $player) : void{
 		$region = $this->edits->selection($player);
 		[$width, $height, $length] = $region->size();
-		$player->sendMessage("$width × $height × $length; {$region->volume()} bounding blocks ($region->shape).");
+		Chat::send($player, ucfirst($region->shape) . ' bounds ' . Chat::value("$width × $height × $length") .
+			' (' . Chat::value($region->volume()) . ' blocks).');
 	}
 }

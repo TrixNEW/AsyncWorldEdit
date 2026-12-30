@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Trix\WorldEdit\command;
 
+use Trix\WorldEdit\Chat;
 use Trix\WorldEdit\Edits;
 use Trix\WorldEdit\pattern\Mask;
 use Trix\WorldEdit\pattern\Pattern;
@@ -42,11 +43,11 @@ final class EditCommands{
 
 	private function globalMask(Player $player, ?Mask $mask = null) : void{
 		$this->edits->sessions->get($player)->mask = $mask;
-		$player->sendMessage($mask === null ? 'Global mask cleared.' : 'Global mask updated.');
+		Chat::send($player, $mask === null ? 'Global mask cleared.' : 'Global mask updated.');
 	}
 
 	private function seed(Player $player, int $seed) : void{
 		$this->edits->sessions->get($player)->seed = $seed;
-		$player->sendMessage('Pattern seed updated.');
+		Chat::send($player, 'Pattern seed set to ' . Chat::value((string) $seed) . '.');
 	}
 }

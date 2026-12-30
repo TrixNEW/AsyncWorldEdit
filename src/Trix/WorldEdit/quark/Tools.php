@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Trix\WorldEdit\quark;
 
+use Trix\WorldEdit\Chat;
 use Trix\WorldEdit\Main;
 use pocketmine\nbt\tag\ByteTag;
 use quark\event\block\BlockBreakEvent;
@@ -18,6 +19,7 @@ use quark\item\VanillaItems;
 use quark\player\Player;
 use quark\math\Vector3;
 use quark\math\VoxelRayTrace;
+use quark\utils\TextFormat as F;
 use quark\world\format\Chunk;
 
 final class Tools implements Listener{
@@ -26,7 +28,11 @@ final class Tools implements Listener{
 	public function __construct(private readonly Main $plugin){}
 
 	public static function wand() : Item{
-		$item = VanillaItems::WOODEN_AXE()->setCustomName('WorldEdit wand');
+		$item = VanillaItems::WOODEN_AXE()->setCustomName(F::RESET . F::AQUA . F::BOLD . 'Selection Wand' . F::RESET)
+			->setLore([
+				F::RESET . F::AQUA . 'Left-click' . F::GRAY . '  Position 1',
+				F::RESET . F::AQUA . 'Right-click' . F::GRAY . '  Position 2'
+			]);
 		$item->getNamedTag()->setByte(self::WAND_TAG, 1);
 		return $item;
 	}
@@ -116,7 +122,7 @@ final class Tools implements Listener{
 		try{
 			$this->plugin->edits()->select($player, $corner, $position, $skipUnchanged);
 		}catch(\InvalidArgumentException $e){
-			$player->sendMessage('AsyncWorldEdit: ' . $e->getMessage());
+			Chat::error($player, $e->getMessage());
 		}
 	}
 
@@ -124,7 +130,7 @@ final class Tools implements Listener{
 		try{
 			$this->plugin->edits()->brush($player);
 		}catch(\InvalidArgumentException|\RuntimeException $e){
-			$player->sendMessage('AsyncWorldEdit: ' . $e->getMessage());
+			Chat::error($player, $e->getMessage());
 		}
 	}
 }

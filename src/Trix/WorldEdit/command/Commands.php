@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Trix\WorldEdit\command;
 
+use Trix\WorldEdit\Chat;
 use Trix\WorldEdit\Edits;
 use Trix\WorldEdit\Schematics;
 use Trix\WorldEdit\pattern\Mask;
@@ -15,7 +16,7 @@ use quark\command\argument\IntegerArgument;
 use quark\command\argument\MappedArgument;
 use quark\command\CommandSender;
 use quark\plugin\PluginBase;
-use quark\utils\TextFormat;
+use quark\utils\TextFormat as F;
 
 /**
  * Declares every subcommand once under //we and again as a familiar shortcut such as //set,
@@ -32,7 +33,7 @@ final class Commands{
 
 	public function __construct(private readonly PluginBase $plugin, private readonly Edits $edits){
 		$this->root = new WorldEditCommand($plugin, '/we', 'AsyncWorldEdit commands; //we lists what you can use', ['/worldedit']);
-		$this->root->syntax()->handler($this->help(...));
+		$this->root->syntax()->registerArgument(new IntegerArgument('page', 1, optional: true))->handler($this->help(...));
 	}
 
 	public static function register(PluginBase $plugin, Edits $edits, Schematics $schematics) : void{
@@ -100,14 +101,32 @@ final class Commands{
 		return new IntegerArgument('amount', 1, $max);
 	}
 
-	private function help(CommandSender $sender) : void{
-		$usages = [];
-		foreach($this->root->getSyntaxes() as $syntax){
-			if($syntax->getPath() !== '' && $syntax->testPermissionSilent($sender)){
-				$usages[] = $syntax->getUsage($this->root->getLabel());
+	private function help(CommandSender $sender, int $page = 1) : void{
+		$entries = [];
+		foreach($this->shortcuts as $command){
+			foreach($command->getSyntaxes() as $syntax){
+				if($syntax->testPermissionSilent($sender)){
+					$entries[] = [$command->getLabel(), $syntax];
+				}
 			}
 		}
-		$sender->sendMessage(TextFormat::AQUA . 'AsyncWorldEdit' . TextFormat::GRAY . ' (shortcuts drop "we", as in //set):');
-		$sender->sendMessage(TextFormat::GRAY . implode("\n", $usages));
+		$pages = array_chunk($entries, $sender->getScreenLineHeight());
+		$total = count($pages);
+		if($total === 0){
+			Chat::error($sender, 'No commands available.');
+			return;
+		}
+		if($page > $total){
+			throw new \InvalidArgumentException("Choose a help page from 1 to $total.");
+		}
+		$lines = [F::WHITE . 'AsyncWorldEdit  ' . Chat::value("$page/$total")];
+		foreach($pages[$page - 1] as [$label, $syntax]){
+			$command = rtrim("/$label " . $syntax->getPath());
+			$lines[] = '  ' . Chat::value($command) . substr($syntax->getUsage($label), strlen($command));
+		}
+		if($page < $total){
+			$lines[] = F::GRAY . 'Next page  ' . Chat::value('//we ' . ($page + 1));
+		}
+		Chat::send($sender, implode("\n", $lines));
 	}
 }

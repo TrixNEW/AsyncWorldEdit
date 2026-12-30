@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Trix\WorldEdit\tests;
 
+use Trix\WorldEdit\Chat;
 use Trix\WorldEdit\Main;
 use Trix\WorldEdit\Edits;
 use Trix\WorldEdit\Sessions;
@@ -32,6 +33,7 @@ use quark\math\Facing;
 use quark\math\Vector3;
 use quark\plugin\PluginBase;
 use quark\scheduler\TaskScheduler;
+use quark\utils\TextFormat as F;
 use quark\world\World;
 use Ramsey\Uuid\Uuid;
 use Ramsey\Uuid\UuidInterface;
@@ -48,11 +50,21 @@ final class MainTest extends TestCase{
 		require_once __DIR__ . '/MemoryWorld.php';
 	}
 
+	public function testChatPreservesStateDetailsAndCleansUntrustedText() : void{
+		self::assertSame('Oak Log [pillar_axis=x]', F::clean(Chat::block('minecraft:oak_log[pillar_axis=x]')));
+		self::assertSame('custom:blue_ice', F::clean(Chat::block('custom:blue_ice')));
+		self::assertSame('12,345', F::clean(Chat::value(12345)));
+		self::assertSame(F::AQUA . 'one two' . F::GRAY, Chat::value("one\n" . F::RED . 'two'));
+	}
+
 	public function testMalformedWandMarkerIsIgnored() : void{
 		$item = \quark\item\VanillaItems::WOODEN_AXE();
 		$item->getNamedTag()->setString('asyncworldedit:wand', 'unexpected');
 		self::assertFalse(Tools::isWand($item));
-		self::assertTrue(Tools::isWand(Tools::wand()));
+		$wand = Tools::wand();
+		self::assertTrue(Tools::isWand($wand));
+		self::assertSame('Selection Wand', F::clean($wand->getCustomName()));
+		self::assertSame(['Left-click  Position 1', 'Right-click  Position 2'], array_map(F::clean(...), $wand->getLore()));
 	}
 
 	public function testWandCancelsBothEventsAndTargetingUsesTheSlabShape() : void{
@@ -101,10 +113,14 @@ final class MainTest extends TestCase{
 		$tools->onBreak($break);
 		self::assertTrue($click->isCancelled());
 		self::assertTrue($break->isCancelled());
-		self::assertSame(['Position 1: 2, 64, 0'], $player->messages);
+		self::assertCount(1, $player->messages);
+		$message = $player->messages[0];
+		self::assertSame('[WE] Position 1: 2, 64, 0', F::clean($message));
+		self::assertStringContainsString(F::AQUA . '2, 64, 0', $message);
+		self::assertStringEndsWith(F::RESET, $message);
 		$tools->onInteract(new PlayerInteractEvent($player, $wand, $block, null, Facing::WEST, PlayerInteractEvent::LEFT_CLICK_BLOCK));
 		$tools->onBreak(new BlockBreakEvent($player, $block, $wand, true));
-		self::assertSame(['Position 1: 2, 64, 0', 'Position 1: 2, 64, 0'], $player->messages);
+		self::assertSame([$message, $message], $player->messages);
 		try{
 			$plugin->edits()->select($player, 1, new Vector3(30000001, 64, 0));
 			self::fail('Accepted a position outside the supported selection bounds');

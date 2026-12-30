@@ -22,6 +22,7 @@ use Trix\WorldEdit\quark\QuarkWorld;
 use Trix\WorldEdit\quark\Tools;
 use quark\math\Vector3;
 use quark\player\Player;
+use quark\utils\TextFormat as F;
 
 /** @phpstan-import-type Steps from Job */
 final class Edits{
@@ -74,7 +75,7 @@ final class Edits{
 			$session->second = $point;
 		}
 		$this->outlines->refresh($player);
-		$player->sendMessage("Position $corner: " . implode(', ', $point));
+		Chat::send($player, "Position $corner: " . Chat::value(implode(', ', $point)));
 	}
 
 	public function refreshOutline(Player $player) : void{
@@ -85,7 +86,7 @@ final class Edits{
 		$this->checkRegion($player, $region);
 		$this->sessions->get($player)->select($region);
 		$this->outlines->refresh($player);
-		$player->sendMessage('Selection updated: ' . $region->volume() . ' bounding blocks.');
+		Chat::send($player, 'Selection bounds updated to ' . Chat::value($region->volume()) . ' blocks.');
 	}
 
 	public function fill(Player $player, Region $region, Pattern $pattern, string $mode = 'set', ?Mask $mask = null) : void{
@@ -128,13 +129,19 @@ final class Edits{
 			if($job->status !== JobStatus::Completed || !is_array($job->result) || !$player->isConnected()){
 				return;
 			}
+			$total = array_sum($job->result);
 			if(!$distribution){
-				$player->sendMessage(array_sum($job->result) . ' matching blocks.');
+				Chat::send($player, Chat::value($total) . ($total === 1 ? ' matching block.' : ' matching blocks.'));
 				return;
 			}
+			$lines = ['Block distribution  ' . Chat::value($total) . ' total'];
 			foreach(array_slice($job->result, 0, 20, true) as $state => $count){
-				$player->sendMessage($count . ' ' . $this->states->name($state));
+				$lines[] = '  ' . Chat::value($count) . '  ' . Chat::block($this->states->name($state));
 			}
+			if(count($job->result) > 20){
+				$lines[] = F::GRAY . 'Showing the 20 most common states.';
+			}
+			Chat::send($player, implode("\n", $lines));
 		});
 	}
 
@@ -264,24 +271,26 @@ final class Edits{
 			$report($job);
 		}, chunks: $chunks, onProgress: static function(Job $job) use ($player) : void{
 			if($player->isConnected()){
-				$player->sendMessage(self::progress($job));
+				Chat::send($player, self::progress($job));
 			}
 		});
-		$player->sendMessage("Queued job {$job->id}. Use //we status or //we cancel.");
+		Chat::send($player, 'Queued job ' . Chat::value("#$job->id") . '. ' . Chat::value('//status') . ' or ' . Chat::value('//cancel'));
 		return $job;
 	}
 
 	/** One line describing what a running job is doing. */
 	public static function progress(Job $job) : string{
+		$label = 'Job ' . Chat::value("#$job->id") . '  ';
 		if(!$job->prepared){
 			$pending = $job->pendingChunks();
-			return "Job {$job->id}: preparing chunks, {$job->chunksReady}/{$job->chunksTotal()} ready" . ($pending > 0 ? ", $pending generating" : '') . '.';
+			return $label . Chat::value("$job->chunksReady/{$job->chunksTotal()}") . ' chunks ready' . ($pending > 0 ? ", $pending generating" : '') . '.';
 		}
 		if($job->visited === 0 && $job->waited){
-			return "Job {$job->id}: all {$job->chunksTotal()} chunks are ready, editing.";
+			return $label . Chat::value($job->chunksTotal()) . ' chunks ready. Editing...';
 		}
 		$percent = min(100, intdiv($job->visited * 100, max(1, $job->limit)));
-		return "Job {$job->id}: $percent% ({$job->visited}/{$job->limit} work units), {$job->changed} changes.";
+		return $label . Chat::value("$percent%") . ' (' . number_format($job->visited) . '/' . number_format($job->limit) .
+			' work units)  Changes ' . Chat::value($job->changed);
 	}
 
 	/** Reads never generate terrain: a missing chunk fails the job before it starts. */
@@ -293,7 +302,23 @@ final class Edits{
 	private static function report(Player $player) : \Closure{
 		return static function(Job $job) use ($player) : void{
 			if($player->isConnected()){
-				$player->sendMessage("Job {$job->id} {$job->status->value}: {$job->changed} changes, {$job->conflicts} conflicts." . ($job->error === null ? '' : ' ' . $job->error));
+				$color = match($job->status){
+					JobStatus::Completed => F::GREEN,
+					JobStatus::Failed => F::RED,
+					default => F::YELLOW
+				};
+				$message = 'Job ' . Chat::value("#$job->id") . ' ' . $color . $job->status->value . F::GRAY;
+				$clipboard = $job->status === JobStatus::Completed && $job->result instanceof Clipboard;
+				if($clipboard){
+					$message .= '  Clipboard volume ' . Chat::value($job->result->volume());
+				}
+				if((!$clipboard && $job->bounds !== null) || $job->changed > 0){
+					$message .= '  Changes ' . Chat::value($job->changed);
+				}
+				if($job->conflicts > 0){
+					$message .= F::YELLOW . '  Conflicts ' . number_format($job->conflicts);
+				}
+				Chat::send($player, $message . ($job->error === null ? '' : F::RED . '  ' . Chat::plain($job->error)));
 			}
 		};
 	}

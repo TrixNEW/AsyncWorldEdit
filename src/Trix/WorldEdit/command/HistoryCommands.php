@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Trix\WorldEdit\command;
 
+use Trix\WorldEdit\Chat;
 use Trix\WorldEdit\Edits;
 use Trix\WorldEdit\Schematics;
 use Trix\WorldEdit\Sessions;
@@ -20,13 +21,22 @@ final class HistoryCommands{
 	}
 
 	private function cancel(Player $player) : void{
-		$this->edits->editor->active(Sessions::owner($player))?->cancel();
-		$this->schematics->cancel($this->edits->sessions->get($player));
-		$player->sendMessage('Cancellation requested. Applied changes remain undoable.');
+		$job = $this->edits->editor->active(Sessions::owner($player));
+		$session = $this->edits->sessions->find($player);
+		if($job === null && $session?->file === null){
+			Chat::send($player, 'No active operation.');
+			return;
+		}
+		$job?->cancel();
+		if($session !== null){
+			$this->schematics->cancel($session);
+		}
+		Chat::send($player, 'Cancellation requested. Applied changes remain undoable.');
 	}
 
 	private function status(Player $player) : void{
 		$job = $this->edits->editor->active(Sessions::owner($player));
-		$player->sendMessage($job === null ? 'No active operation.' : Edits::progress($job));
+		Chat::send($player, $job !== null ? Edits::progress($job) :
+			($this->edits->sessions->find($player)?->file !== null ? 'Schematic transfer in progress.' : 'No active operation.'));
 	}
 }

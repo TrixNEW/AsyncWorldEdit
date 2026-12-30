@@ -535,6 +535,16 @@ final class Integration extends PluginBase{
 		$this->check($shortcuts, "Familiar shortcuts are native syntax commands");
 		$schem = array_map(static fn($syntax) : string => $syntax->getPath(), $map->getCommand("/schem")->getSyntaxes());
 		$this->check($schem === ["load", "save"], "//schem keeps load and save subcommands");
+		$sender = new class($this->getServer(), $this->getServer()->getLanguage()) extends \quark\console\ConsoleCommandSender{
+			public string $message = "";
+			public function hasPermission(\quark\permission\Permission|string $name) : bool{ return $name === "asyncworldedit.brush"; }
+			public function sendMessage(\quark\lang\Translatable|string $message) : void{ $this->message = \quark\utils\TextFormat::clean($message); }
+		};
+		$sender->setScreenLineHeight(6);
+		$root->dispatchLine($sender, "/we", []);
+		$this->check(str_contains($sender->message, "//brush sphere <pattern>") && str_contains($sender->message, "//we 2") && !str_contains($sender->message, "//wand"), "Help filters permissions before pagination");
+		$root->dispatchLine($sender, "/we", ["2"]);
+		$this->check(str_contains($sender->message, "//mask") && str_contains($sender->message, "//range") && !str_contains($sender->message, "//brush sphere"), "Help shows actual shortcuts on the next page");
 		$binding = null;
 		foreach($root->getPreparedSyntaxes() ?? [] as $syntax){
 			if($syntax->getPath() === "set"){

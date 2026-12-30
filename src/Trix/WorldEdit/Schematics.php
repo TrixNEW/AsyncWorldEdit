@@ -31,10 +31,10 @@ final class Schematics{
 			try{
 				$this->import($player, $data);
 			}catch(\Throwable $e){
-				$player->sendMessage('Schematic import failed: ' . $e->getMessage());
+				Chat::error($player, 'Schematic import failed: ' . $e->getMessage());
 			}
 		}, 'Schematic import failed: ', $player);
-		$player->sendMessage('Loading schematic asynchronously.');
+		Chat::send($player, 'Loading ' . Chat::value($name) . '...');
 	}
 
 	public function save(Player $player, string $name) : void{
@@ -82,7 +82,7 @@ final class Schematics{
 		$this->edits->submit($player, $this->edits->world($player), $steps, $clipboard->volume(), null, then: function(Job $job) use ($player, $session, $name) : void{
 			// A departed player's request was cancelled on disconnect, so do not start the file write.
 			if($job->status === JobStatus::Completed && $job->result instanceof SchematicData && $player->isConnected()){
-				$this->track($session, $this->files->save($name, $job->result), static fn() => $player->sendMessage('Schematic saved.'), 'Schematic export failed: ', $player);
+				$this->track($session, $this->files->save($name, $job->result), static fn() => Chat::send($player, 'Saved ' . Chat::value($name) . '.'), 'Schematic export failed: ', $player);
 			}
 		});
 	}
@@ -158,7 +158,7 @@ final class Schematics{
 				$session->file = null;
 			}
 			if($player->isConnected() && !$error instanceof CancelledException){
-				$player->sendMessage($failure . $error->getMessage());
+				Chat::error($player, $failure . $error->getMessage());
 			}
 		});
 	}

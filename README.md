@@ -15,7 +15,7 @@ Permissions default to operators. Each subcommand checks its own permission:
 
 ## Commands
 
-Everything lives under `//we` (alias `//worldedit`); `//we` on its own lists what you can run. Each subcommand also has the familiar shortcut without `we`, such as `//set` or `//schem load`.
+Everything lives under `//we` (alias `//worldedit`); `//we` lists available commands by page (seven per page by default for players). Use `//we 2` for the next page. Each subcommand also has the familiar shortcut without `we`, such as `//set` or `//schem load`.
 
 | Area | Subcommands |
 | --- | --- |

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Trix\WorldEdit\command;
 
+use Trix\WorldEdit\Chat;
 use Trix\WorldEdit\Edits;
 use Trix\WorldEdit\pattern\Mask;
 use Trix\WorldEdit\pattern\Pattern;
@@ -43,21 +44,22 @@ final class BrushCommands{
 		$session->brushPattern = $pattern;
 		$session->brushSize = $radius;
 		$session->brushItem = $item->getTypeId();
-		$player->sendMessage("Bound a $brush brush. Right click to apply it.");
+		Chat::send($player, Chat::value(ucfirst($brush)) . ' brush bound to ' . Chat::value($item->getVanillaName()) .
+			($radius > 0 ? ' (radius ' . Chat::value($radius) . ')' : '') . '. Right-click to apply.');
 	}
 
 	private function unbind(Player $player) : void{
 		$this->edits->sessions->get($player)->brushItem = null;
-		$player->sendMessage('Brush unbound.');
+		Chat::send($player, 'Brush unbound.');
 	}
 
 	private function mask(Player $player, ?Mask $mask = null) : void{
 		$this->edits->sessions->get($player)->brushMask = $mask;
-		$player->sendMessage($mask === null ? 'Brush mask cleared.' : 'Brush mask updated.');
+		Chat::send($player, $mask === null ? 'Brush mask cleared.' : 'Brush mask updated.');
 	}
 
 	private function range(Player $player, int $blocks) : void{
 		$this->edits->sessions->get($player)->brushRange = $blocks;
-		$player->sendMessage('Brush range updated.');
+		Chat::send($player, 'Brush range set to ' . Chat::value($blocks) . ' blocks.');
 	}
 }
